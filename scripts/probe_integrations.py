@@ -52,7 +52,7 @@ def seed_register():
                    SHELL_BINDINGS["chronos_service_token"]: (FIXTURE / "chronos-reader.token").read_text(),
                    "repositories.chronos.url": "https://github.com/psewdon1m-exocortex/chronos",
                    "repositories.mastermind.url": "https://github.com/psewdon1m-exocortex/mastermind",
-                   "repositories.updater.url": "https://github.com/psewdon1m-exocortex/updater",
+                   "repositories.updater.url": "https://github.com/psewdon1m-exocortex/servitor",
                    "repositories.neptune.url": "https://github.com/psewdon1m-exocortex/neptune",
                    "services.chronos.health.path": "/api/health", "services.chronos.health.contract": "private-readiness",
                    "services.chronos.backup.saturn_slug": "chronos-integration"})
