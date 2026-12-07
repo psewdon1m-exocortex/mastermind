@@ -65,12 +65,12 @@ class AgentLifecycle:
         except (ValueError, TypeError, AttributeError):
             raise DomainError("INVALID_ENROLLMENT", "Use a stable request UUID", 422) from None
         if not self.service.config.updater_socket or not self.service.config.updater_token_file:
-            raise DomainError("UPDATER_UNAVAILABLE", "The local Updater must be installed and registered first.", 503)
+            raise DomainError("UPDATER_UNAVAILABLE", "The local Servitor service must be installed and registered first.", 503)
         with self.lock:
             if self.record and self.record["request_id"] == request_id:
                 return dict(self.record)
             if self.record and self.record["state"] not in {"COMPLETED", "FAILED"}:
-                raise DomainError("INITIALIZATION_BUSY", "Neptune initialization is already pending.", 409)
+                raise DomainError("INITIALIZATION_BUSY", "Backup worker initialization is already pending.", 409)
             self.record = {"request_id": request_id, "state": "REQUESTED", "created_at": time.time()}
             self.save()
             try:

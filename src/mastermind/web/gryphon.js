@@ -43,7 +43,7 @@ export function gryphonCard(root) {
       const modal = dialog('Gryphon Connection', `<p class="gryphon-choice-intro">Select a connection already applied through Gryphon</p>
         <div class="gryphon-choice-layout"><div class="gryphon-choice-list">${available.length
           ? available.map(bot => `<button type="button" class="gryphon-choice${bot.id === selectedId ? ' is-selected' : ''}" data-bot-id="${escape(bot.id)}" aria-pressed="${bot.id === selectedId}" ${bot.state !== 'ready' ? 'disabled' : ''}><span class="gryphon-choice-check" aria-hidden="true"></span>${escape(bot.username ? '@' + bot.username : bot.alias)}</button>`).join('')
-          : '<p>No paired bots are available. Register and pair one with sudo updater tui.</p>'}</div>
+          : '<p>No paired bots are available. Register and pair one with sudo servitor tui.</p>'}</div>
           ${selected ? `<div class="gryphon-adapter-config"><strong>Active adapter config:</strong><span>Bot: ${escape(selected.alias)}</span><span>${escape(selected.username ? 'Telegram: @' + selected.username : 'Telegram account paired in Gryphon')}</span><span>Mastermind function: active</span></div>` : ''}
         </div>${status?.connected ? '<button type="button" class="gryphon-unlink-action" data-gryphon-unlink>Unlink all adapters</button>' : ''}`, {dirtyGuard: false});
       modal.element.classList.add('gryphon-choice-overlay');

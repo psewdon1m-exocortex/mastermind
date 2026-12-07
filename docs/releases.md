@@ -56,7 +56,7 @@ restart command as migration. Later previous-version operations remain scoped to
 the recorded own-head job and must state whether data is preserved or restored.
 
 Shared Updater/Neptune/Gryphon/Wyvern install/check/update runs through
-`sudo updater tui`, with exact version and shared impact confirmation. Those binary
+`sudo servitor tui`, with exact version and shared impact confirmation. Those binary
 operations do not use the application ZIP workflow. The installed service never
 owns or uninstalls the shared agents.
 

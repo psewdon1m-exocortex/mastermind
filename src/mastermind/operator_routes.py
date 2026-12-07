@@ -73,7 +73,7 @@ def install_operator(app, service, owner, bounded_json):
             try:
                 result = await service.neptune.control("status")
                 if result.get("product") != "neptune-linux" or not isinstance(result.get("project"), dict):
-                    raise DomainError("NEPTUNE_INCOMPATIBLE", "Unexpected Neptune identity.", 503)
+                    raise DomainError("NEPTUNE_INCOMPATIBLE", "Unexpected backup worker identity.", 503)
                 project = result["project"]
                 return {**base, "state": "UNLINKING" if project.get("unlinking") else "LINKED" if complete_profile(result) else "PARTIAL_CONFIGURATION", "installed": True, "socket_reachable": True,
                         "authenticated": True, "version": result.get("version"), "archive_enabled": project.get("enabled"),
@@ -107,7 +107,7 @@ def install_operator(app, service, owner, bounded_json):
 
     @app.post("/api/owner/neptune/policy/runs", dependencies=[Depends(owner)])
     async def create_backup_run(request: Request):
-        raise DomainError("SCHEDULE_REQUIRED", "Manual Neptune runs are unavailable; configure the automatic schedule in Settings.", 403)
+        raise DomainError("SCHEDULE_REQUIRED", "Manual backup worker runs are unavailable; configure the automatic schedule in Settings.", 403)
 
     @app.post("/api/owner/agents/neptune/enroll", dependencies=[Depends(owner)])
     async def enroll(request: Request):
@@ -140,11 +140,11 @@ def install_operator(app, service, owner, bounded_json):
     async def check_helper(request: Request):
         data = await bounded_json(request, 4096)
         if data.get("component") == "updater":
-            raise DomainError("TUI_REQUIRED", "Check Updater releases with sudo updater tui on the host.", 403)
+            raise DomainError("TUI_REQUIRED", "Check Servitor releases with sudo servitor tui on the host.", 403)
         if data.get("component") == "wyvern":
-            raise DomainError("TUI_REQUIRED", "Check shared Wyvern releases with sudo updater tui on the host.", 403)
+            raise DomainError("TUI_REQUIRED", "Check shared Wyvern releases with sudo servitor tui on the host.", 403)
         if data.get("component") == "neptune":
-            raise DomainError("TUI_REQUIRED", "Check Neptune releases with sudo updater tui on the host.", 403)
+            raise DomainError("TUI_REQUIRED", "Check Servitor backup releases with sudo servitor tui on the host.", 403)
         if set(data) != {"component"}:
             raise DomainError("INVALID_REQUEST", "Select a helper consumed by this service", 422)
         raise DomainError("INVALID_REQUEST", "Select a helper consumed by this service", 422)
@@ -153,11 +153,11 @@ def install_operator(app, service, owner, bounded_json):
     async def install_helper(component: str, request: Request):
         await bounded_json(request, 4096)
         if component == "updater":
-            raise DomainError("TUI_REQUIRED", "Update Updater with sudo updater tui on the host.", 403)
+            raise DomainError("TUI_REQUIRED", "Update Servitor with sudo servitor tui on the host.", 403)
         if component == "wyvern":
-            raise DomainError("TUI_REQUIRED", "Update the shared Wyvern gateway with sudo updater tui on the host.", 403)
+            raise DomainError("TUI_REQUIRED", "Update the shared Wyvern gateway with sudo servitor tui on the host.", 403)
         if component == "neptune":
-            raise DomainError("TUI_REQUIRED", "Update Neptune with sudo updater tui on the host.", 403)
+            raise DomainError("TUI_REQUIRED", "Update the backup worker with sudo servitor tui on the host.", 403)
         raise DomainError("INVALID_REQUEST", "Select a helper consumed by this service", 422)
 
     @app.get("/api/owner/helper-updates/jobs", dependencies=[Depends(owner)])

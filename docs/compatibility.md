@@ -46,7 +46,7 @@ Existing explicit file enrollment remains a migration path. Monthly reports use 
 separate `services.mastermind.secrets.chronos_report_token`; see [Deployment](deployment.md).
 
 Gryphon adapter registration and one-time `/link CODE` owner pairing occur in
-`sudo updater tui`. Mastermind selects the paired adapter and receives only its
+`sudo servitor tui`. Mastermind selects the paired adapter and receives only its
 scoped binding. Gryphon status must supply the stable connection/user/chat identities;
 older incompatible gateways cannot issue invitations. See [Gryphon](gryphon.md).
 

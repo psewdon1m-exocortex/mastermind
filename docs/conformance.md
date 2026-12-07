@@ -12,7 +12,7 @@ the current workspace `.docs`, including its uncommitted approved decisions.
 | Archive and mirror must always be enrolled together | Select archive, mirror or both. Reader accompanies mirror; readiness checks only declared capabilities |
 | Saturn edits schedules, or paired schedules have separate UI controls | The consuming service owns schedule changes; a paired profile uses one enabled state and interval with separate status/receipts |
 | Application update keeps disk preimages/spools for 24 hours | The central saved-copy contract requires transient memory/verified tmpfs and the operator's original ZIP for later recovery |
-| Shared-agent release controls are part of service Settings | Host install/check/update belongs to `sudo updater tui`; service Settings manages scoped links and functions |
+| Shared-agent release controls are part of service Settings | Host install/check/update belongs to `sudo servitor tui`; service Settings manages scoped links and functions |
 | Current retrieval is Curator/context-indexing v1 | Weaver/Bibliotekar and `search-content.v2`; legacy storage/routes retain compatibility names |
 | September live-provider and image checks describe today's stand | Such records are dated historical evidence; actual current deployment readiness must be observed |
 

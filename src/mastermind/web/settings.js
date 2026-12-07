@@ -97,7 +97,7 @@ export async function settings(root){
     <div class="group backup-neptune-group"><h3>Automatic backup to Saturn</h3><p>Neptune delivers the recovery archive and dedicated Vault mirror on their shared schedule.</p><div data-agents>Checking local agent…</div><div data-backup-policy></div><div class="row settings-actions"><button data-agent-init>Link Neptune agent</button><button class="backup-unlink-action" data-agent-unlink hidden>Unlink Neptune agent</button></div><details class="backup-agent-details"><summary>Agent details</summary><p data-agent-meta></p><button data-agent-refresh>Refresh status</button></details></div>
     <div class="group backup-restore-group"><h3>Restore local backup</h3><p>Choose an encrypted service snapshot or an Obsidian Vault ZIP. The selected archive is verified before replacement.</p><div class="backup-action-grid"><button class="action" data-restore-file>Restore ZIP snapshot</button><button class="action" data-vault-restore-file>Restore Vault ZIP</button></div></div>
     <div class="group backup-maintenance-group"><h3>Recent maintenance operations</h3><div data-operations class="list"></div></div>`,{wide:true})}
-  ${card('updates','Updates',`<div class="group"><h3>Update pipeline</h3><p>Core, Runtime and Worker update together through the local Updater.</p><p>Installed version: <strong class="accent" data-version>Loading…</strong></p><div class="status-line"><span>Local update helper</span><span data-updater>Not verified</span></div><div class="status-line"><span>Approved release registry</span><span data-registry>Not checked</span></div><button class="action" data-update-check>Check for updates</button><p data-update-state></p></div>`,{wide:true})}
+  ${card('updates','Updates',`<div class="group"><h3>Update pipeline</h3><p>Core, Runtime and Worker update together through the local Servitor.</p><p>Installed version: <strong class="accent" data-version>Loading…</strong></p><div class="status-line"><span>Local update helper</span><span data-updater>Not verified</span></div><div class="status-line"><span>Approved release registry</span><span data-registry>Not checked</span></div><button class="action" data-update-check>Check for updates</button><p data-update-state></p></div>`,{wide:true})}
   ${card('logs','Logs','<div data-service-logs></div>',{wide:true})}
   ${card('timezone','Activity timezone',`<div class="group"><h3>Calendar timezone</h3><p>Changes day grouping. Historical UTC events remain unchanged.</p><label class="sr-only" for="activity-timezone">Calendar timezone</label><input id="activity-timezone" data-timezone value="${escape(state.prefs.timezone)}" placeholder="Europe/Istanbul"></div>`,{wide:true})}</div>`;
   $('.grid',root).insertAdjacentHTML('beforeend',card('wyvern','Wyverne Connection','<div data-wyvern>Checking LLM gateway…</div>',{wide:true}));
@@ -139,7 +139,7 @@ export async function settings(root){
   }
   function agentDialog() {
     return openAgentInitialization({ component: 'Neptune', service: 'mastermind',
-      description: 'Initialize or repair this service connection through the local Updater.',
+      description: 'Initialize or repair this service connection through the local Servitor.',
       codeLabel: 'One-time setup code', profile: 'Required: archive, Vault mirror and resource reader.',
       initialize: input => api('/api/owner/agents/neptune/enroll', {method: 'POST', body: {code: input.enrollment_code, request_id: input.request_id}}),
       observe: () => api('/api/owner/agents/neptune/initialization'),
@@ -156,7 +156,7 @@ export async function settings(root){
         if(job.state==='FAILED')throw Error(job.message||'Neptune unlink failed');
         await new Promise(resolve=>setTimeout(resolve,1500));
       }
-      throw Error('Neptune is still finishing an accepted transfer. Check agent status before retrying.');
+      throw Error('The backup worker is still finishing an accepted transfer. Check agent status before retrying.');
     }catch(error){notice(error.message,true);}finally{neptuneUnlinking=false;const button=$('[data-agent-unlink]',root);if(button)button.textContent='Unlink Neptune agent';await agents();}
   }
   function unlinkNeptune(){

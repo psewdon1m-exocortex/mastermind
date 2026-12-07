@@ -117,7 +117,7 @@ one remote inference. Temporary media/provider files have cleanup paths.
 
 ## Configuring a Wyvern-backed provider
 
-1. In `sudo updater tui`, connect Wyvern to Kernel and create a Google Adapter
+1. In `sudo servitor tui`, connect Wyvern to Kernel and create a Google Adapter
    with its API key, actual model profiles and required capabilities. The
    credential is stored in Volt; Mastermind does not resolve it.
 2. Grant the Mastermind client access to that Adapter. In Settings → Wyvern,

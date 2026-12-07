@@ -57,7 +57,7 @@ class BackupPolicy:
             return None
         policy = self.client.policy()
         if policy.get("schema") != "exocortex.backup.policy.v1":
-            raise NeptuneError("Upgrade Neptune and Saturn to the service policy protocol", 409)
+            raise NeptuneError("Upgrade Servitor and Saturn to the service policy protocol", 409)
         return validate_intent({"schema": "exocortex.backup.intent.v1", "archive": policy["archive"],
                                 "mirror": policy.get("mirror"), "sourceRevision": policy["revision"]})
 
@@ -126,7 +126,7 @@ class PolicyTransport:
         if suffix not in ("", "/runs") or method not in ("GET", "PUT", "POST"):
             raise ValueError("Unsupported policy operation")
         if not self.config.neptune_socket or not self.config.neptune_token_file:
-            raise NeptuneError("Neptune is not configured")
+            raise NeptuneError("The backup worker is not configured")
         try:
             with httpx.Client(transport=httpx.HTTPTransport(uds=self.config.neptune_socket),
                     base_url="http://neptune", trust_env=False, follow_redirects=False,

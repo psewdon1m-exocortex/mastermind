@@ -1,4 +1,4 @@
-"""Owner-only adapters. Saturn content is always read through the local Neptune agent."""
+"""Owner-only adapters. Saturn content is always read through the local Servitor backup worker."""
 import asyncio
 import re
 import ssl
@@ -37,7 +37,7 @@ class Neptune:
         if purpose not in ("owner-reference", "owner-crusher"):
             raise DomainError("FORBIDDEN", "This principal cannot resolve external resources.", 403)
         if not self.config.neptune_socket or not self.config.neptune_token_file:
-            raise DomainError("NEPTUNE_NOT_CONFIGURED", "Neptune is not connected.", 503)
+            raise DomainError("NEPTUNE_NOT_CONFIGURED", "The backup worker is not connected.", 503)
         return {"X-Neptune-Token": read_credential_file(self.config.neptune_token_file), "X-Neptune-Purpose": purpose}
 
     async def close(self):
@@ -55,7 +55,7 @@ class Neptune:
                 async with self.client.stream(method, route, headers=self.headers("owner-reference")) as response:
                     if response.status_code not in (200, 201, 202):
                         code = "NEPTUNE_INCOMPATIBLE" if response.status_code == 404 else "NEPTUNE_REJECTED"
-                        raise DomainError(code, "The local Neptune agent could not complete this operation.", 503)
+                        raise DomainError(code, "The local Servitor backup worker could not complete this operation.", 503)
                     body = bytearray()
                     async for block in response.aiter_bytes(64*1024):
                         if len(body)+len(block) > 64*1024:

@@ -1,5 +1,11 @@
 # Mastermind
 
+The owner's knowledge base and workflows around an Obsidian vault.
+
+**Exocortex status** · Core development
+
+[Documentation](docs/README.md) · [Releases](https://github.com/psewdon1m-exocortex/mastermind/releases)
+
 [![Verify](https://github.com/psewdon1m-exocortex/mastermind/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/psewdon1m-exocortex/mastermind/actions/workflows/ci.yml)
 [![Bridge package](https://github.com/psewdon1m-exocortex/mastermind/actions/workflows/bridge.yml/badge.svg?branch=main)](https://github.com/psewdon1m-exocortex/mastermind/actions/workflows/bridge.yml)
 

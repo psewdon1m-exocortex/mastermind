@@ -4,7 +4,7 @@ from markdown_it import MarkdownIt
 from . import __version__
 
 ARTICLES = [
-    ("introduction", "Introduction", """Mastermind keeps a canonical Obsidian Vault and the service state needed to operate it.
+    ("introduction", "Introduction", """Mastermind is a core Exocortex module in active development. It keeps a canonical Obsidian Vault and the service state needed to operate it.
 The owner uses Dashboard, Vault, Crusher, Shared and Settings. Documentation and Logout remain in the bottom navigation group.
 
 ### Your first session
@@ -27,7 +27,7 @@ Use **Create note through Mastermind** and **Delete current note through Masterm
 Native file-manager rename updates native links. Mastermind coordinates the operation and updates its own references. Folder moves preserve note names, attachments, empty subfolders and Share paths.
 
 ### External resources
-Chronos references show the minimal permitted event card. Saturn resources are read through the local Neptune agent with owner authorization. A native Download command prepares an explicit download in the Vault toolbar. Shared visitors have no access to either resolver.
+Chronos references show the minimal permitted event card. Saturn resources are read through the local Servitor backup worker with owner authorization. A native Download command prepares an explicit download in the Vault toolbar. Shared visitors have no access to either resolver.
 
 ### Reconnect and fullscreen
 Reconnect attaches to the existing graphical session. Fullscreen expands the Vault viewport; Exit fullscreen returns to the Shell. The graphical stream does not expose the native document as a web screen-reader tree.
@@ -40,9 +40,9 @@ On a wide screen, processing history and search are on the left, with source lin
 On Dashboard, select Create & copy in the Crusher access card to create a six-digit one-time code valid for 30 minutes. A visitor opens `/crusher`, enters it in the centered access form and receives a 30-minute submission session. The unlocked page shows remaining submission time and service reachability. Receipts permit checking accepted jobs for 24 hours while they remain in the tab. The visitor cannot browse Vault or select private Saturn resources. Reloading the visitor page discards its in-memory session and receipts.
 
 ### Telegram access through Gryphon
-Register the bot in `sudo updater tui` and send the displayed `/link CODE` to it once in Telegram. In Settings → Gryphon Connection, choose **Link Gryphon function** and select that paired bot. Gryphon immediately grants its verified Telegram account access to Mastermind; Mastermind never receives a bot token or asks for another `/link`.
+Register the bot in `sudo servitor tui` and send the displayed `/link CODE` to it once in Telegram. In Settings → Gryphon Connection, choose **Link Gryphon function** and select that paired bot. Gryphon immediately grants its verified Telegram account access to Mastermind; Mastermind never receives a bot token or asks for another `/link`.
 Send `/crusher` to receive a one-time code and the Crusher page URL. `/crusher_status` shows your active codes and sessions; `/crusher_revoke` revokes only your Telegram-issued access. **Change Gryphon function** lets you choose another paired bot or unlink this service. Unlinking invalidates this service's Telegram codes and sessions; owner-created invitations, other services and the registered bot are unaffected. Existing accepted-job receipts remain progress-only until their own expiry.
-When the gateway is unavailable, the card keeps the last known connection visible and marks reachability as unavailable. Register bots and manage the shared Gryphon version through Updater TUI.
+When the gateway is unavailable, the card keeps the last known connection visible and marks reachability as unavailable. Register bots and manage the shared Gryphon version through Servitor TUI.
 
 ### Processing stages
 QUEUED (0%) accepts a durable, idempotent job. ACQUIRING (5%) obtains or transfers its source into the isolated Worker. NORMALIZING (15%) is a checkpoint marking verified acquisition; extraction and normalization happen in the Worker. EXTRACTING (20%) obtains bounded text or prepares media. UNDERSTANDING (40%) asks Gemini for structured facts, topics and uncertainty. PLACING (55%) selects a branch. GENERATING (65%) writes a structured Markdown draft. VALIDATING (85%) checks its schema, size, secrets and forbidden references. COMMITTING (95%) rechecks the destination and writes the canonical note once. COMPLETED is 100%. Percentages are stage milestones, not an estimate of elapsed or remaining time.
@@ -53,7 +53,7 @@ Every new file is saved under root/crusher with a unique basename. The new note 
 The selected source, structured understanding and bounded template structure reach the configured external generation provider. Retrieved Vault notes and branch profiles stay local. The template is captured when a job is accepted, so later edits affect subsequent jobs. Use its body and links placeholders; templates execute no Obsidian plugin scripts.
 
 ### Provider readiness
-Production calls a selected Wyvern Adapter for the text and media functions. Wyvern sends Google's Gemini REST requests and resolves its provider credential through Kernel/Volt; Mastermind holds only its scoped Wyvern link. Configure the Adapter in the shared Updater TUI, then connect and select bindings in Settings → Wyvern. A healthy Core or configured Adapter alone does not prove live provider availability. Synthetic qualification verifies transport and storage, not real model quality or quota. Live acceptance requires a configured Adapter followed by a small non-sensitive end-to-end check.
+Production calls a selected Wyvern Adapter for the text and media functions. Wyvern sends Google's Gemini REST requests and resolves its provider credential through Kernel/Volt; Mastermind holds only its scoped Wyvern link. Configure the Adapter in the shared Servitor TUI, then connect and select bindings in Settings → Wyvern. A healthy Core or configured Adapter alone does not prove live provider availability. Synthetic qualification verifies transport and storage, not real model quality or quota. Live acceptance requires a configured Adapter followed by a small non-sensitive end-to-end check.
 
 ### Limits and placement
 Uploaded sources are limited to 2 GiB each. Uploads are hashed incrementally in a browser worker and checked by Core. The API also supports text up to 1 MiB and owner-authorized Saturn resources; these are not separate controls in the link/drop interface. Public URL fetching is restricted to validated public addresses; private network targets and arbitrary Git helpers are rejected.
@@ -131,7 +131,7 @@ Known newer local Share revocations are retained during restore. A disaster rest
 ### Independent remote pipelines
 Neptune archive and mirror have independent credentials, generations and last successes. Mastermind Settings controls both automatic schedules with one enable switch and one hourly interval; Saturn stores the policy. Mirror is a complete private Vault tree; it is not a replacement for encrypted full recovery. Initialize / Repair uses a fresh typed Mastermind enrollment code. Missing agents, unreachable sockets, enrollment and authenticated readiness are different states.
 """),
-    ("updates", "Updates and recovery", """The local Updater owns installation. A Mastermind release binds Core, Runtime and Worker image digests to compatible Bridge, Obsidian, schema and model artifacts. Check for updates verifies the approved release source. Discovery alone never applies a release.
+    ("updates", "Updates and recovery", """Servitor owns installation. A Mastermind release binds Core, Runtime and Worker image digests to compatible Bridge, Obsidian, schema and model artifacts. Check for updates verifies the approved release source. Discovery alone never applies a release.
 Apply is available only after compatibility is confirmed. Preparation occurs before the write barrier; the service then seals a recovery snapshot and hands it to the local helper. The helper stops and updates the component group, performs migration and functional checks, and resumes the service only after successful verification.
 Failure restores the previous data and all previous images before older code can open newer schema. An unknown writer or incomplete rollback keeps the service unavailable with retained recovery evidence. Do not delete the recovery journal or manually mix image versions. Use the exact release's operator runbook to diagnose and recover.
 Shared-agent and helper self-updates have separate control-plane workflows. The main-module Apply button does not update unrelated components.
@@ -140,7 +140,7 @@ Shared-agent and helper self-updates have separate control-plane workflows. The 
 Operational audit retains at most 10,000 events, 30 days and 64 MiB. JSONL rotation uses 5 MiB files and a 64 MiB directory limit. Activity is separate domain history and is not purged with diagnostic logs. Recursive redaction removes credentials, sensitive URLs and full content before sinks.
 
 ### Common recovery actions
-If Runtime is recovering, keep the page open or use Reconnect. If a source fails, review its sanitized error and correct the source or configured dependency before resubmitting. Kernel failure requires checking its TLS, service credential and Volt bindings. Neptune and Updater require their actual local sockets and scoped credentials.
+If Runtime is recovering, keep the page open or use Reconnect. If a source fails, review its sanitized error and correct the source or configured dependency before resubmitting. Kernel failure requires checking its TLS, service credential and Volt bindings. The backup worker and host service require their respective local sockets and scoped credentials.
 NOT_READY or RECOVERY_REQUIRED means a consistency condition is unresolved. Preserve recovery files and inspect logs. Do not overwrite unknown files or start a second writer. Insufficient space requires removing idle staging or increasing the data volume before retrying.
 """),
 ]

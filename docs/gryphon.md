@@ -2,7 +2,7 @@
 
 Mastermind consumes the shared Gryphon gateway. Telegram adapter provider tokens, webhooks,
 user bindings and Telegram delivery belong to Gryphon, not to Mastermind.
-The operator registers an adapter and pairs its Telegram account once with `/link CODE` in `sudo updater tui`.
+The operator registers an adapter and pairs its Telegram account once with `/link CODE` in `sudo servitor tui`.
 The owner selects that paired adapter in **Settings → Gryphon Connection**, which
 grants the paired Telegram account access to Mastermind. A private-chat `/crusher` command issues a
 single-use, 30-minute code for `/crusher`; the resulting session can submit

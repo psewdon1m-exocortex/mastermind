@@ -19,11 +19,11 @@ def install_gryphon(app, service, owner, bounded_json):
 
     @app.get("/api/owner/gryphon/management", dependencies=[Depends(owner)])
     def management():
-        raise DomainError("GRYPHON_HOST_ONLY", "Manage bots with sudo updater tui.", 403)
+        raise DomainError("GRYPHON_HOST_ONLY", "Manage bots with sudo servitor tui.", 403)
 
     @app.post("/api/owner/gryphon/initialize", dependencies=[Depends(owner)])
     async def initialize(request: Request):
-        raise DomainError("GRYPHON_HOST_ONLY", "Manage the shared Gryphon gateway with sudo updater tui.", 403)
+        raise DomainError("GRYPHON_HOST_ONLY", "Manage the shared Gryphon gateway with sudo servitor tui.", 403)
 
     @app.put("/api/owner/gryphon/connection", dependencies=[Depends(owner)])
     async def connect(request: Request):
@@ -65,7 +65,7 @@ def install_gryphon(app, service, owner, bounded_json):
 
     @app.post("/api/owner/gryphon/link-challenge", dependencies=[Depends(owner)])
     def challenge():
-        raise DomainError("GRYPHON_HOST_ONLY", "Pair the bot with sudo updater tui.", 403)
+        raise DomainError("GRYPHON_HOST_ONLY", "Pair the bot with sudo servitor tui.", 403)
 
     @app.put("/api/owner/gryphon/binding", dependencies=[Depends(owner)])
     def attach_owner():

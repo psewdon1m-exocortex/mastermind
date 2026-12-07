@@ -36,8 +36,8 @@ def install_wyvern(app, service, owner, bounded_json):
                 raise ValueError()
         except (ValueError, TypeError, AttributeError):
             raise DomainError("INVALID_REQUEST", "Provide a stable request UUID", 422) from None
-        raise DomainError("TUI_REQUIRED", "Install and link Wyvern with sudo updater tui on the host.", 403)
+        raise DomainError("TUI_REQUIRED", "Install and link Wyvern with sudo servitor tui on the host.", 403)
 
     @app.get("/api/owner/wyvern/management", dependencies=[Depends(owner)])
     def management():
-        raise DomainError("TUI_REQUIRED", "Manage Wyvern Adapters with sudo updater tui on the host.", 403)
+        raise DomainError("TUI_REQUIRED", "Manage Wyvern Adapters with sudo servitor tui on the host.", 403)
