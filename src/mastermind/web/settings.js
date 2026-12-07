@@ -94,7 +94,7 @@ export async function settings(root){
   root.innerHTML=`<div class="grid settings-grid">${card('appearance','Appearance',`<div class="group"><h3>Color correction</h3><p>Changes preview immediately and apply to both authenticated views and sign-in.</p><div class="row settings-color-row"><input type="color" aria-label="Accent preview" data-color value="${state.prefs.accent}"><label class="sr-only" for="accent-hex">Accent hex</label><input id="accent-hex" data-hex value="${state.prefs.accent}" spellcheck="false"><button data-reset-color>Reset color</button><button data-apply-color>Apply color</button></div><p data-accent-error class="error-message" role="alert"></p></div><div class="group"><h3>Left menu position</h3><p>Reveal the Sidebar from the edge or keep it fixed on wide screens.</p><label class="inline"><input type="checkbox" data-sidebar ${state.prefs.sidebar==='auto'?'checked':''}>Auto open and hide sidebar on mouse hover</label></div>`,{wide:true})}
   ${card('security','Security',`<div class="group"><h3>Changing Access Key</h3><p>Changing the Access Key ends all other active browser sessions.</p><button class="action" data-rotate>Change Access Key</button></div><div class="group"><h3>Connection with Kernel</h3><div data-connection>Loading connection…</div><button class="security-token-action" data-kernel-token>Change secure Kernel access token</button></div>`,{wide:true})}
   ${card('backup','Backup',`<div class="group backup-manual-group"><h3>Manual snapshot</h3><p>The encrypted snapshot includes the full Vault, Mastermind settings and mandatory service state. Recovery keys are stored separately. Vault ZIP contains only the complete Obsidian folder, including attachments, plugins and their data, without archive encryption.</p><div class="backup-action-grid"><button class="action" data-backup>Create and download snapshot</button><button class="action" data-vault-backup>Download Vault ZIP</button></div></div>
-    <div class="group backup-neptune-group"><h3>Automatic backup to Saturn</h3><p>Neptune delivers the recovery archive and dedicated Vault mirror on their shared schedule.</p><div data-agents>Checking local agent…</div><div data-backup-policy></div><div class="row settings-actions"><button data-agent-init>Link Neptune agent</button><button class="backup-unlink-action" data-agent-unlink hidden>Unlink Neptune agent</button></div><details class="backup-agent-details"><summary>Agent details</summary><p data-agent-meta></p><button data-agent-refresh>Refresh status</button></details></div>
+    <div class="group backup-neptune-group"><h3>Automatic backup to Saturn</h3><p>The backup worker delivers the recovery archive and dedicated Vault mirror on their shared schedule.</p><div data-agents>Checking backup worker…</div><div data-backup-policy></div><div class="row settings-actions"><button data-agent-init>Connect backup worker</button><button class="backup-unlink-action" data-agent-unlink hidden>Disconnect backup worker</button></div><details class="backup-agent-details"><summary>Agent details</summary><p data-agent-meta></p><button data-agent-refresh>Refresh status</button></details></div>
     <div class="group backup-restore-group"><h3>Restore local backup</h3><p>Choose an encrypted service snapshot or an Obsidian Vault ZIP. The selected archive is verified before replacement.</p><div class="backup-action-grid"><button class="action" data-restore-file>Restore ZIP snapshot</button><button class="action" data-vault-restore-file>Restore Vault ZIP</button></div></div>
     <div class="group backup-maintenance-group"><h3>Recent maintenance operations</h3><div data-operations class="list"></div></div>`,{wide:true})}
   ${card('updates','Updates',`<div class="group"><h3>Update pipeline</h3><p>Core, Runtime and Worker update together through the local Servitor.</p><p>Installed version: <strong class="accent" data-version>Loading…</strong></p><div class="status-line"><span>Local update helper</span><span data-updater>Not verified</span></div><div class="status-line"><span>Approved release registry</span><span data-registry>Not checked</span></div><button class="action" data-update-check>Check for updates</button><p data-update-state></p></div>`,{wide:true})}
@@ -131,14 +131,14 @@ export async function settings(root){
     const link=$('[data-agent-init]',root), unlink=$('[data-agent-unlink]',root);
     const unlinking=n.state==='UNLINKING';
     link.hidden=(linked||unlinking)&&!running;unlink.hidden=(!linked&&!unlinking)||running;link.disabled=unlinking;unlink.disabled=neptuneUnlinking;
-    unlink.textContent=unlinking?'Retry Neptune unlink':'Unlink Neptune agent';
-    link.textContent=running?'View initialization progress':n.state==='PARTIAL_CONFIGURATION'?'Repair Neptune pipelines':'Link Neptune agent';
-    $('[data-agents]',root).innerHTML=`<div class="status-line"><span>Local Neptune agent:</span><span class="${linked?'success':'danger'}">${escape(linked?'Reachability':n.state.replaceAll('_',' '))}<i aria-hidden="true" class="backup-status-square"></i></span></div>${initialization.state!=='IDLE'?`<p>Initialization: ${escape(initialization.state)} · ${escape(initialization.job_id||initialization.request_id)}${initialization.error?' · '+escape(initialization.error):''}<br><button data-agent-review>Review initialization</button></p>`:''}`;
+    unlink.textContent=unlinking?'Retry backup disconnection':'Disconnect backup worker';
+    link.textContent=running?'View initialization progress':n.state==='PARTIAL_CONFIGURATION'?'Repair backup pipelines':'Connect backup worker';
+    $('[data-agents]',root).innerHTML=`<div class="status-line"><span>Servitor backup worker:</span><span class="${linked?'success':'danger'}">${escape(linked?'Reachability':n.state.replaceAll('_',' '))}<i aria-hidden="true" class="backup-status-square"></i></span></div>${initialization.state!=='IDLE'?`<p>Initialization: ${escape(initialization.state)} · ${escape(initialization.job_id||initialization.request_id)}${initialization.error?' · '+escape(initialization.error):''}<br><button data-agent-review>Review initialization</button></p>`:''}`;
     $('[data-agent-meta]',root).textContent=`Archive last success: ${stamp(n.archive_last_success_at)} · Mirror last success: ${stamp(n.mirror_last_success_at)} · Archive generation: ${n.archive_generation??'Unknown'} · Mirror generation: ${n.mirror_generation??'Unknown'}`;
     $('[data-updater]',root).textContent=result.updater.state;$('[data-version]',root).textContent=result.version;
   }
   function agentDialog() {
-    return openAgentInitialization({ component: 'Neptune', service: 'mastermind',
+    return openAgentInitialization({ component: 'Servitor Backup', service: 'mastermind',
       description: 'Initialize or repair this service connection through the local Servitor.',
       codeLabel: 'One-time setup code', profile: 'Required: archive, Vault mirror and resource reader.',
       initialize: input => api('/api/owner/agents/neptune/enroll', {method: 'POST', body: {code: input.enrollment_code, request_id: input.request_id}}),
@@ -153,18 +153,18 @@ export async function settings(root){
       for(let attempt=0;attempt<600;attempt++){
         const job=await api('/api/owner/helper-updates/jobs/'+encodeURIComponent(id));
         if(job.state==='COMPLETED'){notice('Mastermind unlinked from Neptune. Automatic backups are off.');await agents();return;}
-        if(job.state==='FAILED')throw Error(job.message||'Neptune unlink failed');
+        if(job.state==='FAILED')throw Error(job.message||'Backup disconnection failed');
         await new Promise(resolve=>setTimeout(resolve,1500));
       }
       throw Error('The backup worker is still finishing an accepted transfer. Check agent status before retrying.');
-    }catch(error){notice(error.message,true);}finally{neptuneUnlinking=false;const button=$('[data-agent-unlink]',root);if(button)button.textContent='Unlink Neptune agent';await agents();}
+    }catch(error){notice(error.message,true);}finally{neptuneUnlinking=false;const button=$('[data-agent-unlink]',root);if(button)button.textContent='Disconnect backup worker';await agents();}
   }
   function unlinkNeptune(){
-    confirmation('Unlink Neptune agent',
-      'Automatic recovery ZIP and Vault mirror backups will stop. Saved archives remain in Saturn. Other services and the shared Neptune agent stay connected. Mastermind will need a new setup code to link again.',
+    confirmation('Disconnect backup worker',
+      'Automatic recovery ZIP and Vault mirror backups will stop. Saved archives remain in Saturn. Other services and the shared backup worker stay connected. Mastermind will need a new setup code to link again.',
       async()=>{neptuneUnlinking=true;const button=$('[data-agent-unlink]',root);button.disabled=true;button.textContent='Unlinking Neptune…';
         try{const job=await api('/api/owner/agents/neptune/unlink',{method:'POST',body:{}});void observeNeptuneUnlink(job.id);}
-        catch(error){neptuneUnlinking=false;button.textContent='Unlink Neptune agent';button.disabled=false;throw error;}
+        catch(error){neptuneUnlinking=false;button.textContent='Disconnect backup worker';button.disabled=false;throw error;}
       },'Unlink agent');
   }
   bind(root,'click','[data-agent-unlink]',()=>unlinkNeptune());
