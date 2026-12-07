@@ -154,7 +154,7 @@ TOPICS = {
     "shares": ("Knowledge base", "Inspect shared notes, change policies and revoke visitor access.", ["Shared", "Create Share", "Copy link", "password", "revoke", "Modified"]),
     "settings": ("Operations", "Manage appearance, the Access Key and the Kernel connection.", ["Appearance", "Security", "timezone", "Volt"]),
     "backup": ("Operations", "Download or restore a complete Vault ZIP or an encrypted service snapshot.", ["Backup", "Restore", "Vault ZIP", "Obsidian", "Neptune", "mirror"]),
-    "updates": ("Operations", "Apply verified releases and recover interrupted updates.", ["Updater", "rollback", "recovery"]),
+    "updates": ("Operations", "Apply verified releases and recover interrupted updates.", ["Servitor", "rollback", "recovery"]),
     "logs": ("Operations", "Read diagnostic logs and resolve unavailable dependencies.", ["Logs", "troubleshooting", "NOT_READY"]),
 }
 
