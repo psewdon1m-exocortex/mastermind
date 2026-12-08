@@ -38,7 +38,7 @@ export function openGroupUpdates({rollback = false} = {}) {
     const focused = view.content.contains(document.activeElement) ? document.activeElement : null;
     const identity = focused && [focused.tagName, focused.getAttribute('aria-label'), focused.textContent, focused.type];
     const c = view.content; c.replaceChildren();
-    c.append(meta([['Installed', discovery?.installed_version ?? 'Checking…'], ['Updater', discovery ? 'Available' : 'Checking…'], ['Registry', discovery ? 'Checked' : 'Unavailable']]));
+    c.append(meta([['Installed', discovery?.installed_version ?? 'Checking…'], ['Servitor', discovery ? 'Available' : 'Checking…'], ['Registry', discovery ? 'Checked' : 'Unavailable']]));
     const discoveryBox = node('section', null, 'box'); discoveryBox.append(node('h3','Discovery'));
     discoveryBox.append(node('p', checking ? 'Checking for updates…' : rollback ? target?.available ? 'Previous version: ' + target.version : 'No verified previous version is available.' : discovery?.update_available ? 'Mastermind ' + discovery.available_version + ' is available.' : discovery ? 'No new updates are available.' : 'Release discovery is unavailable.'));
     discoveryBox.append(node('p', 'Core, Runtime and Worker use one signed release. A full backup is downloaded before installation starts.', 'muted'));

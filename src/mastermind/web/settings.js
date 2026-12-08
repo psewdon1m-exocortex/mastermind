@@ -152,7 +152,7 @@ export async function settings(root){
     try {
       for(let attempt=0;attempt<600;attempt++){
         const job=await api('/api/owner/helper-updates/jobs/'+encodeURIComponent(id));
-        if(job.state==='COMPLETED'){notice('Mastermind unlinked from Neptune. Automatic backups are off.');await agents();return;}
+        if(job.state==='COMPLETED'){notice('Backup worker disconnected from Mastermind. Automatic backups are off.');await agents();return;}
         if(job.state==='FAILED')throw Error(job.message||'Backup disconnection failed');
         await new Promise(resolve=>setTimeout(resolve,1500));
       }
@@ -162,7 +162,7 @@ export async function settings(root){
   function unlinkNeptune(){
     confirmation('Disconnect backup worker',
       'Automatic recovery ZIP and Vault mirror backups will stop. Saved archives remain in Saturn. Other services and the shared backup worker stay connected. Mastermind will need a new setup code to link again.',
-      async()=>{neptuneUnlinking=true;const button=$('[data-agent-unlink]',root);button.disabled=true;button.textContent='Unlinking Neptune…';
+      async()=>{neptuneUnlinking=true;const button=$('[data-agent-unlink]',root);button.disabled=true;button.textContent='Disconnecting backup worker…';
         try{const job=await api('/api/owner/agents/neptune/unlink',{method:'POST',body:{}});void observeNeptuneUnlink(job.id);}
         catch(error){neptuneUnlinking=false;button.textContent='Disconnect backup worker';button.disabled=false;throw error;}
       },'Unlink agent');
