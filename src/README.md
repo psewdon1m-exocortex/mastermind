@@ -6,4 +6,4 @@ Source code for the project runtime in [mastermind](../README.md).
 
 - [mastermind](./mastermind)
 
-[Project documentation](../docs/README.md)
+[Project documentation](../.docs/README.md)

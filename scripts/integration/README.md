@@ -13,4 +13,4 @@ Scripts for builds, validation and maintenance in [mastermind](../../README.md).
 - [generate_large_recovery.py](./generate_large_recovery.py)
 - [gryphon_core.py](./gryphon_core.py)
 
-[Project documentation](../../docs/README.md)
+[Project documentation](../../.docs/README.md)

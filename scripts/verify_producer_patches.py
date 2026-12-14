@@ -12,7 +12,7 @@ def git(directory, *args):
 
 
 def main():
-    lock = json.loads((ROOT / "docs/compatibility.json").read_text("utf-8"))
+    lock = json.loads((ROOT / ".docs/compatibility.json").read_text("utf-8"))
     results = {}
     for service, value in lock["services"].items():
         source = ROOT / ".local/services" / service

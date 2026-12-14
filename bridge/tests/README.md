@@ -10,4 +10,4 @@ Automated checks and their supporting fixtures in [mastermind](../../README.md).
 - [theming.mjs](./theming.mjs)
 - [ui](./ui)
 
-[Project documentation](../../docs/README.md)
+[Project documentation](../../.docs/README.md)

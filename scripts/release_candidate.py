@@ -150,7 +150,7 @@ def prepare(candidate, output, central, revision, tag, repository):
             provenance.get("ci_sha256") == record["ci"]["sha256"] and provenance.get("manifest_sha256") == manifest_digest,
             "Image build provenance differs from the tested source, CI output or manifest")
     # Patched sibling checkouts cannot silently masquerade as published producer releases.
-    producers = read_json(ROOT / "docs/compatibility.json")
+    producers = read_json(ROOT / ".docs/compatibility.json")
     require(producers.get("published") is True and all(item.get("status") == "PUBLISHED_QUALIFIED"
             for item in producers["services"].values()), "Required producer patches are not yet published and qualified")
     lock, catalog = policy_catalog(ROOT, central)

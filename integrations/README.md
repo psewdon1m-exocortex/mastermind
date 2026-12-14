@@ -6,4 +6,4 @@ Files for the integrations component in [mastermind](../README.md).
 
 - [patches](./patches)
 
-[Project documentation](../docs/README.md)
+[Project documentation](../.docs/README.md)

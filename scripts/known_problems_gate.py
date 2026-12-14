@@ -35,7 +35,7 @@ def read_json(path, limit=2 * 1024 * 1024):
 
 def policy_catalog(root, central=None):
     """Read the locked central commit without retaining a second policy tree."""
-    lock = read_json(root / "docs/policy-lock.json")
+    lock = read_json(root / ".docs/policy-lock.json")
     revision = lock.get("authority_revision", "")
     require(lock.get("schema") == "mastermind.policy-reference.v1" and
             lock.get("repository") == CATALOG_REPOSITORY and SHA.fullmatch(revision) and

@@ -8,4 +8,4 @@ GitHub Actions workflows for source checks and releases in [mastermind](../../RE
 - [ci.yml](./ci.yml)
 - [release.yml](./release.yml)
 
-[Project documentation](../../docs/README.md)
+[Project documentation](../../.docs/README.md)

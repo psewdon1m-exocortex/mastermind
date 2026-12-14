@@ -37,7 +37,7 @@ def main():
         lock["services"][name] = {"baseline_version": version, "baseline_source_sha": baseline,
             "patch": "integrations/patches/"+filename, "patch_sha256": hashlib.sha256(patch).hexdigest(),
             "modified_files": selected+added, "status": "LOCAL_QUALIFICATION_CANDIDATE"}
-    (ROOT/"docs/compatibility.json").write_text(json.dumps(lock, indent=2)+"\n", newline="\n")
+    (ROOT/".docs/compatibility.json").write_text(json.dumps(lock, indent=2)+"\n", newline="\n")
     print("Exported four local producer candidates; none is represented as a published upstream release")
 
 

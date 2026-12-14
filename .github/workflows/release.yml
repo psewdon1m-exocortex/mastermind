@@ -30,7 +30,7 @@ jobs:
         run: |
           python - <<'PY'
           import json, os, re
-          value = json.load(open('docs/policy-lock.json'))['authority_revision']
+          value = json.load(open('.docs/policy-lock.json'))['authority_revision']
           assert re.fullmatch('[a-f0-9]{40}', value)
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('revision=' + value + '\n')

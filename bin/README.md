@@ -6,4 +6,4 @@ Command-line entry points in [mastermind](../README.md).
 
 - [mastermind](./mastermind)
 
-[Project documentation](../docs/README.md)
+[Project documentation](../.docs/README.md)

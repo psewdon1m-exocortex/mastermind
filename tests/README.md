@@ -13,4 +13,4 @@ Automated checks and their supporting fixtures in [mastermind](../README.md).
 - [test_audit_bounds.py](./test_audit_bounds.py)
 - [test_backup_large.py](./test_backup_large.py)
 
-[Project documentation](../docs/README.md)
+[Project documentation](../.docs/README.md)

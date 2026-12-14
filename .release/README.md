@@ -13,4 +13,4 @@ Exact dependency inputs and policy for release qualification in [mastermind](../
 - [neptune.sha256](./neptune.sha256)
 - [neptune.source-sha](./neptune.source-sha)
 
-[Project documentation](../docs/README.md)
+[Project documentation](../.docs/README.md)

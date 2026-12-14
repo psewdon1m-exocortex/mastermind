@@ -96,7 +96,7 @@ stack qualification. The earlier context-indexing report is historical.
 
 ## Central evidence without a vendored policy tree
 
-[Governance](governance.md) documents `docs/policy-lock.json` and offline central
+[Governance](governance.md) documents `.docs/policy-lock.json` and offline central
 checkout selection. Standalone verification can fetch the immutable catalog with
 digest verification. CI still requires every active ID and exact candidate evidence;
 removing copied Markdown never disables the gate. `publication_ready: false` remains

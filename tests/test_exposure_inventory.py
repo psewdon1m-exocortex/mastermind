@@ -15,7 +15,7 @@ from exposure_inventory import discovered
 
 
 def inventory():
-    return json.loads((ROOT / "docs/exposure-inventory.json").read_text("utf-8"))["routes"]
+    return json.loads((ROOT / ".docs/exposure-inventory.json").read_text("utf-8"))["routes"]
 
 
 def test_all_methods_and_paths_have_an_explicit_nonindexable_classification():

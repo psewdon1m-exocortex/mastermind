@@ -17,7 +17,7 @@ def main():
     output = ROOT / "artifacts/chronos-replay" / run_id
     private.mkdir(parents=True)
     output.mkdir(parents=True)
-    lock = json.loads((ROOT / "docs/compatibility.json").read_text())["services"]["chronos"]
+    lock = json.loads((ROOT / ".docs/compatibility.json").read_text())["services"]["chronos"]
     source = ROOT / ".local/patch-replay" / ("chronos-" + lock["patch_sha256"][:16])
     password = secrets.token_urlsafe(32)
     (private / "db.env").write_text("POSTGRES_DB=chronos_test\nPOSTGRES_USER=qualification\nPOSTGRES_PASSWORD=" + password + "\n", encoding="utf-8")

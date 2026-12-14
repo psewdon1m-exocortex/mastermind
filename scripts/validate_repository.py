@@ -34,7 +34,7 @@ def versions(root):
 
 def links(root):
     require({p.name for p in root.glob("*.md")} == {"README.md"}, "Only README.md belongs at the repository root")
-    paths = [root / "README.md", root / "bridge/README.md", *sorted((root / "docs").rglob("*.md"))]
+    paths = [root / "README.md", root / "bridge/README.md", *sorted((root / ".docs").rglob("*.md"))]
     failures = []
     for path in paths:
         text = path.read_text("utf-8")
@@ -54,7 +54,7 @@ def links(root):
 def policy(root, central=None):
     _, catalog = policy_catalog(root, central)
     identifiers = catalog_ids(catalog)
-    compatibility = json.loads((root / "docs/compatibility.json").read_text("utf-8"))
+    compatibility = json.loads((root / ".docs/compatibility.json").read_text("utf-8"))
     for service, candidate in compatibility["services"].items():
         path = (root / candidate["patch"]).resolve()
         require(path.is_relative_to(root.resolve()) and path.is_file(), "Producer patch is missing: " + service)

@@ -6,4 +6,4 @@ Files for the .githooks component in [mastermind](../README.md).
 
 - [pre-push](./pre-push)
 
-[Project documentation](../docs/README.md)
+[Project documentation](../.docs/README.md)

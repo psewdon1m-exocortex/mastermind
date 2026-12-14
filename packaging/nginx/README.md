@@ -8,4 +8,4 @@ Installer and distribution inputs in [mastermind](../../README.md).
 - [mastermind-proxy.conf](./mastermind-proxy.conf)
 - [mastermind-server.conf.template](./mastermind-server.conf.template)
 
-[Project documentation](../../docs/README.md)
+[Project documentation](../../.docs/README.md)

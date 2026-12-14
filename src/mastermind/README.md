@@ -13,4 +13,4 @@ Source code for the project runtime in [mastermind](../../README.md).
 - [auth.py](./auth.py)
 - [backup_policy.py](./backup_policy.py)
 
-[Project documentation](../../docs/README.md)
+[Project documentation](../../.docs/README.md)

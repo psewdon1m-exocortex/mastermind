@@ -13,4 +13,4 @@ Scripts for builds, validation and maintenance in [mastermind](../README.md).
 - [ci.py](./ci.py)
 - [docker_paths.py](./docker_paths.py)
 
-[Project documentation](../docs/README.md)
+[Project documentation](../.docs/README.md)

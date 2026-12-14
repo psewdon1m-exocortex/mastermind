@@ -9,4 +9,4 @@ Files for the patches component in [mastermind](../../README.md).
 - [saturn-0.1.15-mastermind.patch](./saturn-0.1.15-mastermind.patch)
 - [updater-0.4.7-mastermind.patch](./updater-0.4.7-mastermind.patch)
 
-[Project documentation](../../docs/README.md)
+[Project documentation](../../.docs/README.md)

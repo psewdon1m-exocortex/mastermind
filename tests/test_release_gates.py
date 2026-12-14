@@ -106,12 +106,12 @@ def test_pending_policy_adoption_cannot_open_publication(qualification):
 def policy_reference(tmp_path, monkeypatch):
     monkeypatch.delenv('MASTERMIND_POLICY_CHECKOUT', raising=False)
     root = tmp_path/'service'
-    (root/'docs').mkdir(parents=True)
+    (root/'.docs').mkdir(parents=True)
     body = b'| **REL-01** | Concrete catalog problem | A verified prevention rule |\n'
     lock = {'schema': 'mastermind.policy-reference.v1', 'repository': gate.CATALOG_REPOSITORY,
             'authority_revision': 'a'*40, 'files': {gate.CATALOG: hashlib.sha256(body).hexdigest()},
             'publication_ready': False}
-    (root/'docs/policy-lock.json').write_text(json.dumps(lock))
+    (root/'.docs/policy-lock.json').write_text(json.dumps(lock))
     return root, lock, body
 
 
@@ -145,14 +145,14 @@ def test_checkout_uses_locked_commit_and_never_falls_back(policy_reference, tmp_
     git('-c', 'user.name=Policy fixture', '-c', 'user.email=fixture@example.invalid',
         '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Synthetic catalog fixture')
     lock['authority_revision'] = git('rev-parse', 'HEAD').decode().strip()
-    (root/'docs/policy-lock.json').write_text(json.dumps(lock))
+    (root/'.docs/policy-lock.json').write_text(json.dumps(lock))
     (central/gate.CATALOG).write_text('Uncommitted changes must not enter pinned evidence.')
     def forbidden(*args, **kwargs):
         pytest.fail('An explicit checkout failure must not fall back to the network')
     monkeypatch.setattr(gate.urllib.request, 'urlopen', forbidden)
     assert gate.policy_catalog(root, central)[1] == body
     lock['authority_revision'] = 'b'*40
-    (root/'docs/policy-lock.json').write_text(json.dumps(lock))
+    (root/'.docs/policy-lock.json').write_text(json.dumps(lock))
     with pytest.raises(subprocess.CalledProcessError):
         gate.policy_catalog(root, central)
 
@@ -160,7 +160,7 @@ def test_checkout_uses_locked_commit_and_never_falls_back(policy_reference, tmp_
 def test_foreign_policy_source_is_rejected_before_io(policy_reference, monkeypatch):
     root, lock, _ = policy_reference
     lock['repository'] = 'https://example.invalid/foreign'
-    (root/'docs/policy-lock.json').write_text(json.dumps(lock))
+    (root/'.docs/policy-lock.json').write_text(json.dumps(lock))
     monkeypatch.setattr(gate.urllib.request, 'urlopen', lambda *a, **kw: pytest.fail('Unexpected fetch'))
     with pytest.raises(ValueError, match='Invalid central policy'):
         gate.policy_catalog(root)

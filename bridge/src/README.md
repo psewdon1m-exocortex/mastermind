@@ -13,4 +13,4 @@ Source code for the project runtime in [mastermind](../../README.md).
 - [related_state.ts](./related_state.ts)
 - [related.ts](./related.ts)
 
-[Project documentation](../../docs/README.md)
+[Project documentation](../../.docs/README.md)

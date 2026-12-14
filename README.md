@@ -4,7 +4,7 @@ The owner's knowledge base and workflows around an Obsidian vault.
 
 **Exocortex status** · Core development
 
-[Documentation](docs/README.md) · [Releases](https://github.com/psewdon1m-exocortex/mastermind/releases)
+[Documentation](.docs/README.md) · [Releases](https://github.com/psewdon1m-exocortex/mastermind/releases)
 
 [![Verify](https://github.com/psewdon1m-exocortex/mastermind/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/psewdon1m-exocortex/mastermind/actions/workflows/ci.yml)
 [![Bridge package](https://github.com/psewdon1m-exocortex/mastermind/actions/workflows/bridge.yml/badge.svg?branch=main)](https://github.com/psewdon1m-exocortex/mastermind/actions/workflows/bridge.yml)
@@ -29,10 +29,10 @@ archive, mirror or both, with the scoped Saturn reader accompanying mirror.
 The host Updater handles the signed three-image update and rollback transaction.
 
 The development version is **0.1.0**. Current acceptance evidence and remaining
-gates are recorded in [IMPLEMENTATION](docs/IMPLEMENTATION.md). Development images
+gates are recorded in [IMPLEMENTATION](.docs/IMPLEMENTATION.md). Development images
 and local producer candidates are not published releases. See the exact
-[producer patch lock](docs/compatibility.json) and
-[final requirements](docs/requirements.md).
+[producer patch lock](.docs/compatibility.json) and
+[final requirements](.docs/requirements.md).
 
 For local development, generate disposable credentials with
 `python scripts/prepare_local.py` (root on Linux), build the Bridge with `npm ci && npm run build`
@@ -45,16 +45,16 @@ is a qualification fixture and uses loopback port 18390. Production uses
 
 Central `.docs` / [general](https://github.com/psewdon1m-exocortex/general) owns the
 engineering rules. Mastermind links to it rather than retaining a policy copy.
-[Governance](docs/governance.md) explains the immutable evidence reference and
-[Conformance](docs/conformance.md) records remaining implementation gaps. Verification
+[Governance](.docs/governance.md) explains the immutable evidence reference and
+[Conformance](.docs/conformance.md) records remaining implementation gaps. Verification
 can read the pinned catalog from a central Git checkout or fetch it with digest
 verification; production runtime does not depend on a sibling source tree.
 
-Use the [documentation index](docs/README.md) for product guides, operations and
-development. Start with [Requirements](docs/requirements.md),
-[Architecture](docs/architecture.md) or [Weaver](docs/WEAVER.md).
+Use the [documentation index](.docs/README.md) for product guides, operations and
+development. Start with [Requirements](.docs/requirements.md),
+[Architecture](.docs/architecture.md) or [Weaver](.docs/WEAVER.md).
 Earlier specifications and qualification ledgers are preserved in
-[history](docs/history/README.md); they are not current deployment instructions.
+[history](.docs/history/README.md); they are not current deployment instructions.
 
 Verification uses `python -m pytest`, `npm --prefix bridge test`,
 `python scripts/validate_repository.py`, and the actual-host/browser probes in

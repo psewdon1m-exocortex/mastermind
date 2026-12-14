@@ -1,6 +1,6 @@
 /* Public --mm-* overrides intentionally have no local declarations: a snippet
    on body (or on an individual component) must win over native-token fallbacks.
-   Contract and supported selectors: docs/mastermind-bridge.md#bridge-theme-api. */
+   Contract and supported selectors: .docs/mastermind-bridge.md#bridge-theme-api. */
 .mastermind-pause, .mastermind-related, .mastermind-resource, .mastermind-command {
   font-family: var(--mm-font-interface, var(--font-interface));
   color: var(--mm-text, var(--text-normal));

@@ -68,7 +68,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true", help="Generate a draft that must be reviewed before commit")
     args = parser.parse_args()
-    path = ROOT / "docs/exposure-inventory.json"
+    path = ROOT / ".docs/exposure-inventory.json"
     routes = [classify(*row) for row in discovered()]
     result = {"schema": "mastermind.exposure.v1", "mode": "non-indexable", "routes": routes}
     if args.write:

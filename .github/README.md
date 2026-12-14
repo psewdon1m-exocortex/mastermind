@@ -8,4 +8,4 @@ Repository checks and publication configuration in [mastermind](../README.md).
 - [security-tools.lock.json](./security-tools.lock.json)
 - [workflows](./workflows)
 
-[Project documentation](../docs/README.md)
+[Project documentation](../.docs/README.md)

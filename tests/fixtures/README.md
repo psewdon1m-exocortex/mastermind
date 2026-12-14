@@ -8,4 +8,4 @@ Deterministic inputs used by automated checks in [mastermind](../../README.md).
 - [documents](./documents)
 - [related_demo50.json](./related_demo50.json)
 
-[Project documentation](../../docs/README.md)
+[Project documentation](../../.docs/README.md)

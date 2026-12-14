@@ -38,8 +38,8 @@ generic release packages never contain anyone's notes, credentials or history.
 - Managed installations use the Bridge bundled with their matching Core release.
   Do not use these standalone downloads to update a managed runtime independently.
 
-See [Bridge architecture and behavior](../docs/mastermind-bridge.md) for details.
-Theme authors can use the documented [Bridge theme API](../docs/mastermind-bridge.md#bridge-theme-api)
+See [Bridge architecture and behavior](../.docs/mastermind-bridge.md) for details.
+Theme authors can use the documented [Bridge theme API](../.docs/mastermind-bridge.md#bridge-theme-api)
 to customize cards and panes through CSS snippets while preserving native Obsidian controls.
 Community Plugins directory submission and licensing decisions are separate from
 this initial download workflow. These prereleases are for manual installation.
@@ -91,4 +91,4 @@ The JSON metadata and checksums describe content integrity; they are not a
 cryptographic signature or whole-service qualification. No claim of a desktop
 UI test is added by this packaging workflow. Core/Runtime/Worker publication
 continues through the protected `mastermind-v*` release pipeline described in
-[releases and updates](../docs/releases.md).
+[releases and updates](../.docs/releases.md).

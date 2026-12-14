@@ -8,4 +8,4 @@ Installer and distribution inputs in [mastermind](../README.md).
 - [nginx](./nginx)
 - [release_verify.py](./release_verify.py)
 
-[Project documentation](../docs/README.md)
+[Project documentation](../.docs/README.md)

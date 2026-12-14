@@ -68,7 +68,7 @@ def build(args):
     files = {}
     for name in ("compose.production.yaml", "pyproject.toml", "requirements.lock", "requirements.worker.lock", "embedding-model.lock.json", "worker-browser.lock.json"):
         files[name] = (ROOT/name).read_bytes()
-    for directory in ("packaging", "docs", "integrations/patches"):
+    for directory in ("packaging", ".docs", "integrations/patches"):
         for path in (ROOT/directory).rglob("*"):
             if path.is_file() and "__pycache__" not in path.parts and path.suffix not in (".pyc",):
                 files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
@@ -154,7 +154,7 @@ def build(args):
             "dependencies": {"kernel": (ROOT/".release/kernel.version").read_text().strip(), "volt": (ROOT/".release/volt.version").read_text().strip(), "saturn": (ROOT/".release/saturn.version").read_text().strip(), "chronos": "0.2.7", "neptune": (ROOT/".release/neptune.version").read_text().strip(), "gryphon": (ROOT/".release/gryphon.version").read_text().strip(), "updater": updater_version, "wyvern": wyvern["version"]},
             "health_profile": "mastermind.functional.v1"},
         "files": {name: digest(body) for name, body in sorted(files.items())},
-        "qualification": {"published": False, "producer_patch_lock": "docs/compatibility.json"}}
+        "qualification": {"published": False, "producer_patch_lock": ".docs/compatibility.json"}}
     path = output/"mastermind-release.json"
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+"\n", newline="\n")
     (output/"bootstrap.sh").write_text(bootstrap(base, public, version), newline="\n")

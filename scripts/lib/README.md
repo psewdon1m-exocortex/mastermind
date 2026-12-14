@@ -6,4 +6,4 @@ Scripts for builds, validation and maintenance in [mastermind](../../README.md).
 
 - [browser.cjs](./browser.cjs)
 
-[Project documentation](../../docs/README.md)
+[Project documentation](../../.docs/README.md)
