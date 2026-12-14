@@ -31,6 +31,10 @@ on:
         description: Exercise the bounded native Runtime and 350 MiB export with the tested images
         type: boolean
         default: false
+      host_lifecycle:
+        description: Add signed reinstall, group update and return to the signed host profiles
+        type: boolean
+        default: false
 permissions:
   contents: read
   attestations: read
@@ -113,7 +117,7 @@ jobs:
           PY
           python scripts/supply_chain.py --images .local/verify-image-ids.json
       - name: Probe nested Docker in an isolated systemd host
-        if: inputs.signed_bootstrap != true && inputs.signed_install != true && inputs.signed_profiles != true && inputs.producer_probe != true
+        if: inputs.signed_bootstrap != true && inputs.signed_install != true && inputs.signed_profiles != true && inputs.host_lifecycle != true && inputs.producer_probe != true
         run: |
           mkdir -p artifacts/hosted-host
           name="mastermind-host-probe-$GITHUB_RUN_ID"
@@ -136,24 +140,27 @@ jobs:
           docker exec "$name" journalctl --no-pager -u docker > artifacts/hosted-host/docker.log 2>&1 || true
           exit 1
       - name: Verify signed Mastermind setup or diagnose the producer fixture
-        if: inputs.signed_bootstrap || inputs.signed_install || inputs.signed_profiles || inputs.producer_probe
+        if: inputs.signed_bootstrap || inputs.signed_install || inputs.signed_profiles || inputs.host_lifecycle || inputs.producer_probe
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_REVISION: ${{ inputs.revision }}
           SIGNED_INSTALL: ${{ inputs.signed_install }}
           SIGNED_PROFILES: ${{ inputs.signed_profiles }}
+          HOST_LIFECYCLE: ${{ inputs.host_lifecycle }}
           PRODUCER_PROBE: ${{ inputs.producer_probe }}
         run: |
-          for script in hosted_signed_bootstrap hosted_install_producers hosted_saturn_release hosted_saturn_fixture hosted_installed_edge; do
+          for script in hosted_signed_bootstrap hosted_install_producers hosted_saturn_release hosted_saturn_fixture \
+              hosted_installed_edge hosted_install_repair hosted_update_discovery hosted_update_fixture; do
             git show "$GITHUB_SHA:scripts/integration/$script.py" > "$RUNNER_TEMP/$script.py"
           done
           options=()
           if [[ "$PRODUCER_PROBE" == true ]]; then
             options+=(--producers-only)
-          elif [[ "$SIGNED_INSTALL" == true || "$SIGNED_PROFILES" == true ]]; then
+          elif [[ "$SIGNED_INSTALL" == true || "$SIGNED_PROFILES" == true || "$HOST_LIFECYCLE" == true ]]; then
             options+=(--install)
           fi
-          if [[ "$SIGNED_PROFILES" == true ]]; then options+=(--profiles); fi
+          if [[ "$SIGNED_PROFILES" == true || "$HOST_LIFECYCLE" == true ]]; then options+=(--profiles); fi
+          if [[ "$HOST_LIFECYCLE" == true ]]; then options+=(--lifecycle); fi
           python "$RUNNER_TEMP/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
             --stage "$RUNNER_TEMP/mastermind-signed-bootstrap" --output artifacts/hosted-bootstrap "${options[@]}"
       - name: Run the bounded native regression on the tested images
