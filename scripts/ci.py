@@ -116,7 +116,7 @@ def main():
                 if component == "worker":
                     command += ["--build-context", "embedding=" + str(ROOT / ".local/models/multilingual-e5-small")]
                     command += ["--build-context", "curator=" + str(ROOT / ".local/models/curator")]
-                run("image-" + component, [*command, "."])
+                run("image-" + component, [*command, "--label", "org.opencontainers.image.revision=" + revision, "."], cwd=source)
                 if args.component_inputs:
                     expected = result["component_inputs"]
                     report = (

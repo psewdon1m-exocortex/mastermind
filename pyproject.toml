@@ -13,7 +13,7 @@ dependencies = ["fastapi==0.141.1", "uvicorn==0.53.0", "httpx==0.28.1", "markdow
 mastermind = "mastermind.cli:main"
 
 [project.optional-dependencies]
-worker = ["onnxruntime==1.30.0", "tokenizers==0.23.2", "numpy==2.5.3", "pypdf==6.18.1", "beautifulsoup4==4.15.0", "defusedxml==0.7.1", "playwright==1.62.0", "striprtf==0.0.33"]
+worker = ["onnxruntime==1.30.0", "tokenizers==0.23.2", "numpy==2.5.3", "pypdf==7.4.0", "beautifulsoup4==4.15.0", "defusedxml==0.7.1", "playwright==1.66.0", "striprtf==0.0.33"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

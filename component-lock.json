@@ -15,13 +15,13 @@
     ]
   },
   "kasmvnc": {
-    "version": "v1.5.0",
-    "published_at": "2026-07-29T15:10:52Z",
+    "version": "v1.5.2",
+    "published_at": "2026-10-24T10:45:31Z",
     "asset": {
-      "name": "kasmvncserver_trixie_1.5.0_amd64.deb",
-      "url": "https://github.com/kasmtech/KasmVNC/releases/download/v1.5.0/kasmvncserver_trixie_1.5.0_amd64.deb",
-      "size": 2464416,
-      "digest": "sha256:80b241de7dfe53bba2b7e1cc5ac8c5246d72271efa16be2d4f76607f30fab1c4"
+      "name": "kasmvncserver_debian_trixie_1.5.2_amd64.deb",
+      "url": "https://github.com/kasmtech/KasmVNC/releases/download/v1.5.2/kasmvncserver_debian_trixie_1.5.2_amd64.deb",
+      "size": 2518344,
+      "digest": "sha256:6ed957163275088a5ce52b525f82f145014e3289699d576ce26745a4249407f8"
     }
   },
   "verification": "Official release metadata pinned; exact candidate qualification is recorded separately in artifacts/ci and the implementation ledger."

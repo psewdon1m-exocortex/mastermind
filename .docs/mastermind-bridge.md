@@ -1,6 +1,6 @@
 # Obsidian Runtime and Bridge
 
-Runtime packages the official Obsidian 1.13.7 AppImage, pinned KasmVNC 1.5.0, Openbox and the release-owned TypeScript Bridge. It runs as UID/GID 10001, with no capabilities, no host network, a read-only root and only its own Vault/profile mounts. Obsidian self-update is disabled in its owned Runtime profile; an Obsidian version change belongs to a qualified whole-service release.
+Runtime packages the official Obsidian 1.13.7 AppImage, pinned KasmVNC 1.5.2, Openbox and the release-owned TypeScript Bridge. It runs as UID/GID 10001, with no capabilities, no host network, a read-only root and only its own Vault/profile mounts. Obsidian self-update is disabled in its owned Runtime profile; an Obsidian version change belongs to a qualified whole-service release.
 
 Native UI, themes, layout, shortcuts, plugin settings and file management follow Obsidian. Bridge uses native CSS variables and UI primitives. Shell appearance does not modify the editor. On a new native profile, the owner completes Obsidian's trust prompt; Mastermind does not silently rewrite browser storage to enable imported plugins. A release is ready only after the Bridge handshake.
 

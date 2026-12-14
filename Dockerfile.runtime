@@ -13,9 +13,9 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64 \
     libgtk-3-0t64 libsecret-1-0 libnotify4 fonts-liberation fonts-noto-color-emoji \
     && curl --fail --location --proto '=https' --tlsv1.2 \
-    https://github.com/kasmtech/KasmVNC/releases/download/v1.5.0/kasmvncserver_trixie_1.5.0_amd64.deb \
+    https://github.com/kasmtech/KasmVNC/releases/download/v1.5.2/kasmvncserver_debian_trixie_1.5.2_amd64.deb \
     -o /tmp/kasm.deb \
-    && echo '80b241de7dfe53bba2b7e1cc5ac8c5246d72271efa16be2d4f76607f30fab1c4  /tmp/kasm.deb' | sha256sum -c - \
+    && echo '6ed957163275088a5ce52b525f82f145014e3289699d576ce26745a4249407f8  /tmp/kasm.deb' | sha256sum -c - \
     && apt-get install -y --no-install-recommends /tmp/kasm.deb \
     && curl --fail --location --proto '=https' --tlsv1.2 \
     https://github.com/obsidianmd/obsidian-releases/releases/download/v1.13.7/Obsidian-1.13.7.AppImage \

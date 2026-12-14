@@ -2,12 +2,12 @@
   "schema": "mastermind.worker-browser.v1",
   "vendor": "Google Chrome for Testing",
   "channel": "Stable",
-  "version": "153.0.8010.36",
+  "version": "159.0.8154.59",
   "platform": "linux64",
-  "url": "https://storage.googleapis.com/chrome-for-testing-public/153.0.8010.36/linux64/chrome-linux64.zip",
-  "sha256": "167a098c4fdec156b58a9f678c90a84f9072d789f9c6e7b35496a6987b8b7ef8",
-  "bytes": 195711476,
+  "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip",
+  "sha256": "90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423",
+  "bytes": 208943154,
   "executable": "chrome-linux64/chrome",
   "source": "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json",
-  "checked_at": "2026-09-15"
+  "checked_at": "2026-12-14"
 }
