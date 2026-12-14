@@ -140,9 +140,9 @@ def launch_saturn(folder, release, producer_ca, credentials):
         "VAULT_APP_IMAGE": release["api_image"], "VAULT_WEB_IMAGE": release["web_image"],
         "VAULT_SECRET_ROOT": str(private), "VAULT_RUNTIME_ENV_FILE": str(folder / "runtime.env"),
         "SATURN_API_BIND_PORT": "18783", "SATURN_WEB_BIND_PORT": "18784", "API_TRUSTED_PROXIES": address,
-        "UPDATER_SOCKET_DIR": str(isolated / "updater"), "UPDATER_SOCKET_GID": "1000",
+        "UPDATER_SOCKET_DIR": str(isolated / "updater"), "UPDATER_SOCKET_GID": "10002",
         "UPDATER_CONTROL_TOKEN": fresh(), "NEPTUNE_SOCKET_DIR": str(isolated / "backup"),
-        "NEPTUNE_SOCKET_GID": "1000", "GRYPHON_SOCKET_DIR": str(isolated / "gryphon"), "GRYPHON_CLIENTS_GID": "1000",
+        "NEPTUNE_SOCKET_GID": "10003", "GRYPHON_SOCKET_DIR": str(isolated / "gryphon"), "GRYPHON_CLIENTS_GID": "10004",
         "GRYPHON_SERVICE_TOKEN_HOST_FILE": str(private / "gryphon_service_token"),
         "NEPTUNE_CONTROL_TOKEN_HOST_FILE": str(private / "backup-control"),
         "NEPTUNE_EXPORT_TOKEN_HOST_FILE": str(private / "backup-export"), "NODE_EXTRA_CA_CERTS": "/fixture/kernel-ca.crt",
@@ -158,10 +158,11 @@ def launch_saturn(folder, release, producer_ca, credentials):
     configuration.write_text(json.dumps(override, indent=2) + "\n", encoding="utf-8")
     command = ("docker", "compose", "--project-name", PROJECT, "--project-directory", str(folder),
                "--env-file", str(folder / ".env"), "-f", str(folder / "compose.production.yaml"), "-f", str(configuration))
+    run(*command, "config", "--quiet")
     try:
         run(*command, "up", "-d", "--wait", "--wait-timeout", "200", "api", timeout=360)
     except subprocess.CalledProcessError:
-        print(run(*command, "ps", "-a"), flush=True)
+        subprocess.run([*command, "ps", "-a"], check=False, timeout=20)
         raise
     return cert, Path(private) / "owner_access_key", address
 

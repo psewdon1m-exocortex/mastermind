@@ -35,7 +35,7 @@ permissions:
   contents: read
   attestations: read
 concurrency:
-  group: mastermind-hosted-qualification-source
+  group: mastermind-hosted-qualification-${{ inputs.producer_probe && 'producer' || 'source' }}
   cancel-in-progress: false
 jobs:
   qualify:

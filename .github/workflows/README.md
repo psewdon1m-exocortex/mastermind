@@ -26,7 +26,8 @@ Enable `native_regression` to add the bounded native Runtime regression and
 Use `producer_probe` on its own to check the published producers and their scoped
 Register wiring before running Mastermind. Its receipt covers the fixture only.
 Combining `producer_probe` with `signed_profiles` adds Saturn and its SFTP
-fixture to producer diagnostics.
+fixture to producer diagnostics. Producer diagnostics have a separate queue
+from full signed-host qualification.
 Promotion uses the complete signed-host acceptance gate in Release qualified Mastermind.
 
 ## Contents
