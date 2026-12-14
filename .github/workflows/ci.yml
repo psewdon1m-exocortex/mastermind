@@ -12,8 +12,14 @@ on:
     paths-ignore: *component-paths
   workflow_call:
   workflow_dispatch:
+    inputs:
+      scan_images:
+        description: Run Syft and Grype against the three images built by this run
+        type: boolean
+        default: true
 permissions:
   contents: read
+  attestations: read
 concurrency:
   group: verify-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -35,19 +41,42 @@ jobs:
       - name: Install pinned build dependencies
         run: |
           python -m pip install -r requirements.lock
-          python -m pip install --no-deps ./packages/weaver
           npm ci --ignore-scripts
-          npm --prefix bridge ci
+      - name: Verify and stage the pinned Bridge and Weaver releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/component_inputs.py prepare --output .local/verify-components
+          python -m pip install --no-deps .local/verify-components/releases/weaver/*.whl
       - name: Verify exact candidate source, image code and sandbox
         run: |
           docker pull ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-          python scripts/ci.py --images --secrets
+          python scripts/ci.py --images --secrets --component-inputs .local/verify-components
       - name: Verify manual Vault backup and restore in Chromium
         run: |
           npx --no-install playwright install --with-deps chromium
+          mkdir -p bridge/dist
+          cp -r .local/verify-components/bridge/bundle/. bridge/dist/
           python scripts/qualify_vault_archive.py
       - name: Verify both public Shared presentations in Chromium
         run: python scripts/qualify_public_shared.py
+      - name: Scan the exact verified image identities
+        if: github.event_name == 'workflow_dispatch' && inputs.scan_images
+        run: |
+          python scripts/prepare_security_tools.py
+          docker build --tag mastermind-security-tools:qualification .local/security-tools
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          revision = os.environ['GITHUB_SHA']
+          report = json.loads((Path('artifacts/ci') / revision / 'result.json').read_bytes())
+          if report['status'] != 'PASS' or report['revision'] != revision:
+              raise SystemExit('Exact-revision image verification is required')
+          Path('.local/verify-image-ids.json').write_text(json.dumps(report['images']), encoding='utf-8')
+          PY
+          python scripts/supply_chain.py --images .local/verify-image-ids.json
       - name: Retain verification evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -57,5 +86,6 @@ jobs:
             artifacts/ci/
             artifacts/vault-archive/
             artifacts/public-shared/
+            artifacts/supply-chain/
           if-no-files-found: error
           retention-days: 90

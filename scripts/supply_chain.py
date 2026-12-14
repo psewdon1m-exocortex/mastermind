@@ -55,9 +55,12 @@ def main():
         for name, reference in images.items():
             identity = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", reference], text=True).strip()
             archive = inputs / (name + ".tar")
-            run("export-" + name, ["docker", "save", "--output", str(archive), identity])
-            run("sbom-" + name, [*isolated, "syft", "scan", "docker-archive:/input/" + archive.name,
-                "-o", "syft-json=/output/" + name + ".syft.json", "-o", "cyclonedx-json=/output/" + name + ".cdx.json"])
+            try:
+                run("export-" + name, ["docker", "save", "--output", str(archive), identity])
+                run("sbom-" + name, [*isolated, "syft", "scan", "docker-archive:/input/" + archive.name,
+                    "-o", "syft-json=/output/" + name + ".syft.json", "-o", "cyclonedx-json=/output/" + name + ".cdx.json"])
+            finally:
+                archive.unlink(missing_ok=True)
             run("vulnerabilities-" + name, [*isolated, "grype", "sbom:/output/" + name + ".syft.json",
                 "-o", "json", "--file", "/output/" + name + ".vulnerabilities.json"])
             findings = json.loads((output / (name + ".vulnerabilities.json")).read_text("utf-8"))
