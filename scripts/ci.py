@@ -56,13 +56,13 @@ def main():
             raise SystemExit("CI source export rejects links and special files")
         stream.extractall(source, filter="data")
     steps = []
-    def run(name, command, *, timeout=3600):
+    def run(name, command, *, timeout=3600, cwd=ROOT):
         started = time.monotonic()
         path = output / (name + ".log")
         print("RUN " + name, flush=True)
         with path.open("wb") as log:
             try:
-                result = subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=timeout, check=False)
+                result = subprocess.run(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, timeout=timeout, check=False)
                 code = result.returncode
             except subprocess.TimeoutExpired:
                 code = 124
@@ -73,7 +73,6 @@ def main():
             raise ValueError(name + " failed; inspect " + str(path))
         print("PASS " + name, flush=True)
     result = {"schema": "mastermind.ci.v1", "revision": revision, "profile": profile, "steps": steps}
-    npm = "npm.cmd" if os.name == "nt" else "npm"
     try:
         run("repository", [sys.executable, "scripts/validate_repository.py"])
         run("exposure", [sys.executable, "scripts/exposure_inventory.py"])
@@ -92,9 +91,10 @@ def main():
             result["component_inputs"] = check_component_inputs(args.component_inputs)["components"]
             bridge = args.component_inputs / "bridge/bundle"
         else:
-            run("bridge-check", [npm, "--prefix", "bridge", "run", "check"])
-            run("bridge-tests", [npm, "--prefix", "bridge", "run", "test"])
-            run("bridge-build", [npm, "--prefix", "bridge", "run", "build"])
+            bridge_source = ROOT / "bridge"
+            run("bridge-check", ["node", "node_modules/typescript/bin/tsc", "--noEmit"], cwd=bridge_source)
+            run("bridge-tests", ["node", "test.mjs"], cwd=bridge_source)
+            run("bridge-build", ["node", "build.mjs"], cwd=bridge_source)
             run("bridge-release-tests", [sys.executable, "-m", "unittest", "discover",
                                         "-s", "bridge/tests", "-p", "test_release.py", "-v"])
             bridge = ROOT / "bridge/dist"
