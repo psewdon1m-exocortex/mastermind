@@ -152,7 +152,8 @@ def launch_saturn(folder, release, producer_ca, credentials):
         env.write_text("".join(f"{key}={value}\n" for key, value in {**values, **override}.items()), encoding="ascii")
         env.chmod(0o600)
     mount = {"type": "bind", "source": str(producer_ca), "target": "/fixture/kernel-ca.crt", "read_only": True}
-    override = {"services": {role: {"volumes": [mount]} for role in ("api", "worker", "migrate")},
+    fixture_scope = {"volumes": [mount], "networks": {"exocortex-services": {}}}
+    override = {"services": {role: fixture_scope for role in ("api", "worker", "migrate")},
                 "networks": {"exocortex-services": {"external": True, "name": NETWORK}}}
     configuration = folder / "fixture.compose.json"
     configuration.write_text(json.dumps(override, indent=2) + "\n", encoding="utf-8")
@@ -163,6 +164,14 @@ def launch_saturn(folder, release, producer_ca, credentials):
         run(*command, "up", "-d", "--wait", "--wait-timeout", "200", "api", timeout=360)
     except subprocess.CalledProcessError:
         subprocess.run([*command, "ps", "-a"], check=False, timeout=20)
+        report = subprocess.run([*command, "logs", "--tail", "30", "migrate", "worker", "api"],
+                                capture_output=True, text=True, check=False, timeout=20).stdout
+        secret_values = [token, values["UPDATER_CONTROL_TOKEN"],
+                         *(path.read_text("utf-8").strip() for path in private.iterdir() if path.is_file())]
+        for secret in secret_values:
+            if secret:
+                report = report.replace(secret, "[redacted]")
+        print(report, flush=True)
         raise
     return cert, Path(private) / "owner_access_key", address
 
