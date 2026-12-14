@@ -177,6 +177,10 @@ def install(stage, manifests, prepared, saturn_release=None):
         file.write_text(credentials[name], encoding="ascii")
         file.chmod(0o600)
         run("docker", "cp", str(file), f"{HOST}:{target}")
+        run("docker", "exec", HOST, "chown", "0:0", target)
+        run("docker", "exec", HOST, "chmod", "0600", target)
+        if run("docker", "exec", HOST, "stat", "-c", "%u:%g:%a", target).strip() != "0:0:600":
+            raise ValueError("The fixture credential is not a root-owned private file")
     run("docker", "cp", str(authority), f"{HOST}:{fixture}/producers.crt")
     run("docker", "cp", str(cert), f"{HOST}:/usr/local/share/ca-certificates/mastermind-test-producers.crt")
     if saturn:
