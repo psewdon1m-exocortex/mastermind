@@ -11,6 +11,10 @@ on:
       bundle_sha256:
         description: SHA-256 of the qualification source bundle
         required: true
+      signed_bootstrap:
+        description: Exercise the signed Mastermind bootstrap on a clean systemd host
+        type: boolean
+        default: false
 permissions:
   contents: read
   attestations: read
@@ -84,6 +88,7 @@ jobs:
           PY
           python scripts/supply_chain.py --images .local/verify-image-ids.json
       - name: Probe nested Docker in an isolated systemd host
+        if: inputs.signed_bootstrap != true
         run: |
           mkdir -p artifacts/hosted-host
           name="mastermind-host-probe-$GITHUB_RUN_ID"
@@ -105,6 +110,15 @@ jobs:
           docker logs "$name" > artifacts/hosted-host/boot.log 2>&1 || true
           docker exec "$name" journalctl --no-pager -u docker > artifacts/hosted-host/docker.log 2>&1 || true
           exit 1
+      - name: Prepare the exact signed Mastermind release on a clean host
+        if: inputs.signed_bootstrap
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REVISION: ${{ inputs.revision }}
+        run: |
+          git show "$GITHUB_SHA:scripts/integration/hosted_signed_bootstrap.py" > "$RUNNER_TEMP/mastermind-signed-bootstrap.py"
+          python "$RUNNER_TEMP/mastermind-signed-bootstrap.py" --revision "$SOURCE_REVISION" \
+            --stage "$RUNNER_TEMP/mastermind-signed-bootstrap" --output artifacts/hosted-bootstrap
       - name: Retain candidate verification evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -117,5 +131,6 @@ jobs:
             artifacts/public-shared/
             artifacts/supply-chain/
             artifacts/hosted-host/
+            artifacts/hosted-bootstrap/
           if-no-files-found: error
           retention-days: 90

@@ -13,8 +13,9 @@ Qualify unpublished Mastermind source takes a verified Git bundle from the
 `mastermind-qualification-source` environment on a manual `main` run. It binds
 the receipt to the bundle SHA-256, the published ancestor and the candidate
 revision. The run retains exact CI, vulnerability scan and Linux sandbox
-evidence. Promotion uses the signed-host acceptance gate in Release qualified
-Mastermind.
+evidence. Enable `signed_bootstrap` to assemble and sign a disposable fixture from
+the verified images and run the release bootstrap on a clean systemd host.
+Promotion uses the complete signed-host acceptance gate in Release qualified Mastermind.
 
 ## Contents
 
