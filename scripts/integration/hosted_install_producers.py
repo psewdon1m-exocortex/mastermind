@@ -43,16 +43,26 @@ def client(role, cert):
                         headers={"Host": name, "Origin": "https://" + name}, trust_env=False, timeout=10)
 
 
-def wait_http(role, path, cert):
+def wait_http(role, path, cert, credentials):
+    observation = "no request"
     with client(role, cert) as connection:
         for _ in range(45):
             try:
-                if connection.get(path).status_code == 200:
+                response = connection.get(path)
+                if response.status_code == 200:
                     return
-            except httpx.HTTPError:
-                pass
+                observation = f"HTTP {response.status_code}"
+            except (httpx.ConnectError, httpx.TimeoutException) as failure:
+                observation = str(failure)
             time.sleep(2)
-    raise ValueError("The published " + role + " did not become ready")
+    for name in (role, "producer-gateway"):
+        address = container(name)
+        state = run("docker", "inspect", "--format", "{{.State.Status}} (exit {{.State.ExitCode}})", address)
+        logs = run("docker", "logs", "--tail", "20", address, timeout=15)
+        for secret in credentials.values():
+            logs = logs.replace(secret, "[redacted]")
+        print(f"{address}: {state}{logs}", flush=True)
+    raise ValueError(f"The published {role} did not become ready: {observation}")
 
 
 def published_manifests(root, folder):
@@ -81,17 +91,28 @@ def published_manifests(root, folder):
 
 
 def launch_gateway(mounts):
-    cert, key = mounts / "origin.crt", mounts / "origin.key"
+    ca, ca_key = mounts / "origin.crt", mounts / "ca.key"
+    cert, key = mounts / "gateway.crt", mounts / "gateway.key"
+    request, extensions = mounts / "gateway.csr", mounts / "gateway.ext"
     names = ",".join(["IP:127.0.0.1", *(f"DNS:{domain(role)}" for role in ROLES)])
+    extensions.write_text("basicConstraints=critical,CA:FALSE\n"
+                          "keyUsage=critical,digitalSignature,keyEncipherment\n"
+                          "extendedKeyUsage=serverAuth\nsubjectAltName=" + names + "\n", encoding="ascii")
     run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-        "-subj", "/CN=Mastermind qualification producer gateway", "-addext", "subjectAltName=" + names,
-        "-addext", "basicConstraints=critical,CA:TRUE", "-keyout", str(key), "-out", str(cert))
+        "-subj", "/CN=Mastermind qualification producers CA", "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+        "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", str(ca_key), "-out", str(ca))
+    ca_key.chmod(0o600)
+    run("openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
+        "-subj", "/CN=" + domain("kernel"), "-keyout", str(key), "-out", str(request))
     key.chmod(0o600)
+    run("openssl", "x509", "-req", "-days", "2", "-in", str(request), "-CA", str(ca),
+        "-CAkey", str(ca_key), "-set_serial", "1", "-extfile", str(extensions), "-out", str(cert))
+    run("openssl", "verify", "-purpose", "sslserver", "-verify_ip", "127.0.0.1", "-CAfile", str(ca), str(cert))
     config = ["events {}", "http {", "access_log off; resolver 127.0.0.11 ipv6=off valid=10s;"]
     for role in ROLES:
         config.append(
             f"server {{ listen 443 ssl; server_name {domain(role)};"
-            " ssl_certificate /fixture/origin.crt; ssl_certificate_key /fixture/origin.key;"
+            " ssl_certificate /fixture/gateway.crt; ssl_certificate_key /fixture/gateway.key;"
             f" location / {{ set $backend http://{container(role)}:{PORTS[role]};"
             " proxy_pass $backend; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto https; } }")
     config.append("}")
@@ -99,10 +120,10 @@ def launch_gateway(mounts):
     aliases = [argument for role in ROLES for argument in ("--network-alias", domain(role))]
     run("docker", "run", "-d", "--name", container("producer-gateway"), "--network", NETWORK, *aliases,
         "--ip", GATEWAY_IP, "-p", f"127.0.0.1:{PORT}:443",
-        *(argument for filename in ("origin.crt", "origin.key", "nginx.conf")
+        *(argument for filename in ("gateway.crt", "gateway.key", "nginx.conf")
           for argument in ("--mount", f"type=bind,source={mounts / filename},target=/fixture/{filename},readonly")),
         "--entrypoint", "nginx", PROXY_IMAGE, "-g", "daemon off;", "-c", "/fixture/nginx.conf", timeout=240)
-    return cert
+    return ca
 
 
 def launch_service(role, mounts, private, environment, image, data_path):
@@ -115,8 +136,8 @@ def launch_service(role, mounts, private, environment, image, data_path):
     if role != "chronos-db":
         if role in ("kernel", "volt"):
             run("docker", "run", "--rm", "--network", "none", "--read-only", "--user", "0:0", "--cap-drop", "ALL",
-                "--cap-add", "CHOWN", "--mount", f"type=volume,source={name},target=/data", "--entrypoint", "python3",
-                "mastermind-qualification-host:local", "-c", "import os; os.chown('/data', 1000, 1000)")
+                "--cap-add", "CHOWN", "--mount", f"type=volume,source={name},target=/data", "--entrypoint", "chown",
+                PROXY_IMAGE, "1000:1000", "/data", timeout=240)
         scoped = {"kernel": ("volt-machine",), "volt": ("volt-machine", "volt-access", "volt-device.key"),
                   "chronos": ("chronos-reader",)}
         flags += ["--read-only", "--cap-drop", "ALL", "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=32m"]
@@ -168,7 +189,7 @@ def launch_producers(manifests, stage):
     cert = launch_gateway(mounts)
     for role in ("kernel", "volt"):
         launch_service(role, mounts, private, values[role], manifests[role][1], "/app/data")
-    wait_http("volt", "/api/v1/health", cert)
+    wait_http("volt", "/api/v1/health", cert, {**credentials, **files})
     provision_register(cert, credentials)
     launch_service("chronos-db", mounts, private, {
         "POSTGRES_DB": "chronos", "POSTGRES_USER": "chronos", "POSTGRES_PASSWORD": credentials["chronos-db"],
@@ -182,7 +203,7 @@ def launch_producers(manifests, stage):
     else:
         raise ValueError("Chronos PostgreSQL did not become ready")
     launch_service("chronos", mounts, private, values["chronos"], manifests["chronos"][1], "/app/data")
-    wait_http("chronos", "/api/public/reachability", cert)
+    wait_http("chronos", "/api/public/reachability", cert, {**credentials, **files})
     with client("chronos", cert) as chronos:
         checked(chronos.get("/api/v1/internal/mastermind/events/t-00000000", headers={
             "Authorization": "Bearer " + credentials["chronos-reader"], "X-Mastermind-Purpose": "owner-reference"}), 404)

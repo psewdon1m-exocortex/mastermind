@@ -19,6 +19,10 @@ on:
         description: Run the signed bootstrap and install with published Kernel, Volt and Chronos
         type: boolean
         default: false
+      producer_probe:
+        description: Diagnose only the isolated Kernel, Volt and Chronos fixture
+        type: boolean
+        default: false
 permissions:
   contents: read
   attestations: read
@@ -53,20 +57,27 @@ jobs:
             --base "$SOURCE_BASE" --sha256 "$SOURCE_BUNDLE_SHA256" \
             --worktree "$GITHUB_WORKSPACE" --scratch "$RUNNER_TEMP" --output artifacts/hosted-source/result.json
       - name: Install the pinned build dependencies
+        if: inputs.producer_probe != true
         run: |
           python -m pip install -r requirements.lock
           npm ci --ignore-scripts
+      - name: Install the pinned producer probe dependencies
+        if: inputs.producer_probe
+        run: python -m pip install -r requirements.lock
       - name: Stage the exact published components
+        if: inputs.producer_probe != true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python scripts/component_inputs.py prepare --output .local/verify-components
           python -m pip install --no-deps .local/verify-components/releases/weaver/*.whl
       - name: Verify exact candidate source, image code and sandbox
+        if: inputs.producer_probe != true
         run: |
           docker pull ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
           python scripts/ci.py --images --secrets --component-inputs .local/verify-components
       - name: Verify Vault and Shared in Chromium
+        if: inputs.producer_probe != true
         run: |
           npx --no-install playwright install --with-deps chromium
           mkdir -p bridge/dist
@@ -74,6 +85,7 @@ jobs:
           python scripts/qualify_vault_archive.py
           python scripts/qualify_public_shared.py
       - name: Scan the three images that just passed CI
+        if: inputs.producer_probe != true
         env:
           SOURCE_REVISION: ${{ inputs.revision }}
         run: |
@@ -92,7 +104,7 @@ jobs:
           PY
           python scripts/supply_chain.py --images .local/verify-image-ids.json
       - name: Probe nested Docker in an isolated systemd host
-        if: inputs.signed_bootstrap != true && inputs.signed_install != true
+        if: inputs.signed_bootstrap != true && inputs.signed_install != true && inputs.producer_probe != true
         run: |
           mkdir -p artifacts/hosted-host
           name="mastermind-host-probe-$GITHUB_RUN_ID"
@@ -114,17 +126,19 @@ jobs:
           docker logs "$name" > artifacts/hosted-host/boot.log 2>&1 || true
           docker exec "$name" journalctl --no-pager -u docker > artifacts/hosted-host/docker.log 2>&1 || true
           exit 1
-      - name: Qualify the exact signed Mastermind release on a clean host
-        if: inputs.signed_bootstrap || inputs.signed_install
+      - name: Verify signed Mastermind setup or diagnose the producer fixture
+        if: inputs.signed_bootstrap || inputs.signed_install || inputs.producer_probe
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_REVISION: ${{ inputs.revision }}
           SIGNED_INSTALL: ${{ inputs.signed_install }}
+          PRODUCER_PROBE: ${{ inputs.producer_probe }}
         run: |
           git show "$GITHUB_SHA:scripts/integration/hosted_signed_bootstrap.py" > "$RUNNER_TEMP/hosted_signed_bootstrap.py"
           git show "$GITHUB_SHA:scripts/integration/hosted_install_producers.py" > "$RUNNER_TEMP/hosted_install_producers.py"
           options=()
           if [[ "$SIGNED_INSTALL" == true ]]; then options+=(--install); fi
+          if [[ "$PRODUCER_PROBE" == true ]]; then options+=(--producers-only); fi
           python "$RUNNER_TEMP/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
             --stage "$RUNNER_TEMP/mastermind-signed-bootstrap" --output artifacts/hosted-bootstrap "${options[@]}"
       - name: Retain candidate verification evidence

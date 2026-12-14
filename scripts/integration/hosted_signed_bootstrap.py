@@ -227,7 +227,9 @@ def main():
     parser.add_argument("--revision", required=True)
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--install", action="store_true", help="Start Mastermind with published Kernel, Volt and Chronos")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--install", action="store_true", help="Start Mastermind with published Kernel, Volt and Chronos")
+    mode.add_argument("--producers-only", action="store_true", help="Check only the published fixture producers")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("The hosted bootstrap probe requires a disposable GitHub-hosted runner")
@@ -237,12 +239,24 @@ def main():
     version = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))["project"]["version"]
     args.output.mkdir(parents=True)
     args.stage.mkdir(mode=0o700)
-    installer, helpers, wyvern = stage_inputs(root, args.stage)
+    if not args.producers_only:
+        installer, helpers, wyvern = stage_inputs(root, args.stage)
     manifests = None
-    if args.install:
+    if args.install or args.producers_only:
         from hosted_install_producers import published_manifests
         manifests = published_manifests(root, args.stage / "producers")
     os.environ.pop("GH_TOKEN", None)
+    if args.producers_only:
+        from hosted_install_producers import launch_producers
+        # The clean GitHub runner owns this unused, private Compose subnet.
+        run("docker", "network", "create", "--subnet", "172.31.0.0/24", NETWORK)
+        launch_producers(manifests, args.stage)
+        receipt = {"schema": "mastermind.hosted-producers.v1", "status": "PASS", "revision": args.revision,
+                   "producers": {role: {"version": release, "image": image}
+                                 for role, (release, image) in manifests.items()}}
+        (args.output / "producers.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(receipt), flush=True)
+        return
     compose = ("docker", "compose", "-f", "scripts/integration/host.compose.yml")
     create_sandbox(compose)
     result = bootstrap(root, args.revision, version, installer, helpers, wyvern, args.stage, args.output)

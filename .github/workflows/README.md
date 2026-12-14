@@ -17,6 +17,8 @@ evidence. Enable `signed_bootstrap` to assemble and sign a disposable fixture fr
 the verified images and run the release bootstrap on a clean systemd host.
 Enable `signed_install` to continue through the installer and its readiness check
 with published Kernel, Volt and Chronos on the isolated fixture network.
+Use `producer_probe` on its own to check the published producers and their scoped
+Register wiring before running Mastermind. Its receipt covers the fixture only.
 Promotion uses the complete signed-host acceptance gate in Release qualified Mastermind.
 
 ## Contents
