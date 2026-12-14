@@ -14,6 +14,7 @@ from test_api import authenticate
 from test_owner_operations import keys
 
 from mastermind.admin import create_admin_app, socket_path, start_admin, stop_admin
+from mastermind.api import Service
 from mastermind.cli import AdminClient, execute, parser, regular_source
 from mastermind.config import Config
 from mastermind.errors import DomainError
@@ -32,8 +33,10 @@ def test_private_admin_routes_are_absent_from_browser_listener(api):
         assert local.post("/v1/operations", json={"kind": "backup", "command": "whoami"}).status_code == 422
 
 
-def test_doctor_is_read_only_and_never_claims_unknown_dependencies_or_edge_pass(api):
-    _, service = api
+def test_doctor_is_read_only_and_never_claims_unknown_dependencies_or_edge_pass(monkeypatch, request):
+    # Keep the maintenance thread alive without allowing a separate writer to change SQLite during this check.
+    monkeypatch.setattr(Service, "maintain", lambda service: service.stop_event.wait())
+    _, service = request.getfixturevalue("api")
     service.vault.write("Private name.md", "private sentinel note body", None, create=True)
     before = service.state.db.total_changes
     with TestClient(create_admin_app(service)) as local:
