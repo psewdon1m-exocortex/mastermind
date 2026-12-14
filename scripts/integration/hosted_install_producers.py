@@ -173,7 +173,7 @@ def launch_producers(manifests, stage):
             "NODE_ENV": "production", "VOLT_LISTEN_HOST": "0.0.0.0", "VOLT_PORT": "18184",
             "VOLT_DATA_DIR": "/app/data", "VOLT_VAULT_FILE": "/app/data/personal.volt",
             "VOLT_DEVICE_KEY_FILE": "/fixture/volt-device.key", "VOLT_ACCESS_KEY_FILE": "/fixture/volt-access",
-            "VOLT_SECURE_COOKIES": "true", "KERNEL_URL": "https://" + domain("kernel"),
+            "VOLT_SECURE_COOKIES": "true", "VOLT_TRUSTED_PROXIES": GATEWAY_IP, "KERNEL_URL": "https://" + domain("kernel"),
             "KERNEL_SERVICE_TOKEN": credentials["kernel-machine"], "VOLT_KERNEL_TOKEN_FILE": "/fixture/volt-machine",
             "NODE_EXTRA_CA_CERTS": "/fixture/origin.crt",
         },
