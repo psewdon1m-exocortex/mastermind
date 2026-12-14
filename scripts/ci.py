@@ -137,6 +137,8 @@ def main():
                 if not re.fullmatch(r"sha256:[a-f0-9]{64}", images[component]):
                     raise ValueError("Image build did not yield an immutable identity")
             result["images"] = images
+            run("core-cli", ["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+                             "--entrypoint", "mastermind", images["core"], "doctor", "--help"], timeout=30)
             volume = "mastermind-ci-" + scratch.name
             run("test-storage", ["docker", "volume", "create", "--label", "mastermind.purpose=ci-tests", volume])
             run("test-storage-owner", ["docker", "run", "--rm", "--network", "none", "--read-only", "--user", "0:0",

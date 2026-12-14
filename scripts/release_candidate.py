@@ -92,7 +92,7 @@ def validate_results(record, candidate, revision, manifest_digest, components):
     steps = ci.get("steps", [])
     names = {step.get("name") for step in steps}
     module_checks = {"published-components"} if ci.get("component_inputs") else {"bridge-check", "bridge-tests", "bridge-build"}
-    require(len(names) == len(steps) and {"repository", "exposure", "catalog", "python-lint",
+    require(len(names) == len(steps) and {"repository", "exposure", "catalog", "python-lint", "core-cli",
             "linux-tests", "real-worker-sandbox", "real-worker-browser", "secret-history", "secret-source", *module_checks} <= names,
             "Required CI commands are missing or repeated")
     for step in steps:
