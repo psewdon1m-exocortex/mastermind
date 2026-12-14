@@ -9,10 +9,18 @@ The run retains the image inventory, SBOMs and vulnerability reports with its
 verification logs. Host installation, group update and rollback have their own
 acceptance checks.
 
+Qualify unpublished Mastermind source takes a verified Git bundle from the
+`mastermind-qualification-source` environment on a manual `main` run. It binds
+the receipt to the bundle SHA-256, the published ancestor and the candidate
+revision. The run retains exact CI, vulnerability scan and Linux sandbox
+evidence. Promotion uses the signed-host acceptance gate in Release qualified
+Mastermind.
+
 ## Contents
 
 - [bridge.yml](./bridge.yml)
 - [ci.yml](./ci.yml)
+- [qualify-hosted-source.yml](./qualify-hosted-source.yml)
 - [release.yml](./release.yml)
 - [weaver.yml](./weaver.yml)
 
