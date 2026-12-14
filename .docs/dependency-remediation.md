@@ -4,6 +4,18 @@ Status: **REVIEW_REQUIRED**. Findings below belong to the dated image scans, not
 release security gate. No finding has been suppressed or accepted as risk.
 This is a remediation record, not an allow-list or a VEX approval.
 
+## Current image baseline
+
+Core, Runtime and Worker use pinned Ubuntu 24.04 LTS with its published
+Python 3.12 security updates. Runtime uses the upstream KasmVNC package built
+for Ubuntu Noble and the same pinned Obsidian AppImage. Worker places the
+application environment under `/usr/local`, inside the existing read-only
+Landlock paths. Its browser wrapper uses the service interpreter.
+
+The reference scans below document the earlier Debian image lineage. Each
+Ubuntu release candidate requires its own immutable image scan and complete
+service qualification.
+
 The 2026-09-15 exact-image scan is retained at
 `artifacts/supply-chain/20260915T145209Z-5e2e5a61/`. Syft 1.51.1 and Grype
 0.118.0 scanned the immutable Core/Runtime/Worker identities recorded by local CI.

@@ -1,4 +1,4 @@
-#!/usr/local/bin/python
+#!/usr/bin/env python
 """Chromium executable wrapper; the untrusted browser has no network sockets."""
 import os
 import resource

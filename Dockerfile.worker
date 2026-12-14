@@ -6,7 +6,13 @@ COPY worker-browser.lock.json /browser.lock.json
 COPY scripts/install_worker_browser.py /install-browser.py
 RUN python /install-browser.py --lock /browser.lock.json --destination /browser
 
-FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends ca-certificates openssl python3 python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /usr/local/mastermind-venv
+ENV PATH=/usr/local/mastermind-venv/bin:$PATH
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends libseccomp2 libatomic1 git antiword ca-certificates \
     && rm -rf /var/lib/apt/lists/* \

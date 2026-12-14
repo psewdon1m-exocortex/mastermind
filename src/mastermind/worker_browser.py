@@ -1,6 +1,8 @@
 """JS article extraction. Browser sockets are denied; the parent brokers every GET."""
 import io
+import sys
 import time
+from pathlib import Path
 
 from .errors import DomainError
 from .extractors import Text, html_document
@@ -20,7 +22,10 @@ def render(folder, record, fetcher):
     denied = []
     try:
         with sync_playwright() as playwright:
-            environment = {"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONPATH": "/app/src", "PYTHONDONTWRITEBYTECODE": "1",
+            # The wrapper uses the service interpreter and still gets a fixed, job-independent PATH.
+            interpreter_dir = Path(sys.executable).parent
+            environment = {"PATH": f"{interpreter_dir}:/usr/local/bin:/usr/bin:/bin",
+                "PYTHONPATH": "/app/src", "PYTHONDONTWRITEBYTECODE": "1",
                 "LANG": "C.UTF-8", "HOME": str(folder), "TMPDIR": str(folder), "XDG_CACHE_HOME": str(folder / "cache"),
                 "MASTERMIND_BROWSER_JOB": str(folder), "MASTERMIND_CHROMIUM_EXECUTABLE": "/opt/mastermind/browser/chrome-linux64/chrome"}
             context = playwright.chromium.launch_persistent_context(str(folder / "browser-profile"),
