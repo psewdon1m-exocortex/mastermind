@@ -2,15 +2,15 @@
 
 The candidate numeric version is `0.1.0`; earlier `0.0.x` versions are unpublished local qualification fixtures. Branch pushes, a plain validation tag such as `v0.1.0`, and the protected deployable tag `mastermind-v0.1.0` are distinct workflows. Only the exact service-qualified tag may publish a deployable service release. Build service artifacts once, test them, sign those same bytes and promote the immutable digests.
 
-## Standalone Bridge downloads
+## Standalone components
 
-The separate [Bridge workflow](../.github/workflows/bridge.yml) builds and verifies
-manual-install plugin packages on pull requests, `main` pushes and manual dispatch.
-Only `bridge-v<version>` tag pushes publish the stable Bridge component release. This
-channel retains the shared Bridge/Core version, contains no service images or
-bootstrap, and never promotes the service's stable/latest release. It does not
-change the protected whole-service gates below. Package inventory, installation,
-publication and retry instructions are in the [Bridge README](../bridge/README.md).
+The [Bridge workflow](../.github/workflows/bridge.yml) publishes the Obsidian
+plugin ZIP and its manifest. The [Weaver workflow](../.github/workflows/weaver.yml)
+publishes the Python wheel and its manifest. Each workflow has its own path
+filters, version and stable tag family: `bridge-v<version>` or
+`weaver-v<version>`. GitHub's repository-wide Latest badge is reserved for
+Mastermind. For component installations, use the highest qualified stable tag
+in that component's family.
 
 ## Embedded release inputs
 
@@ -29,14 +29,22 @@ these inputs to the exact tested images.
 
 `scripts/build_release.py build` assembles a deterministic bundle from three already-built immutable image references, a full source SHA, the pinned public key and qualified Servitor bootstrap files and signed backup payload. `mastermind-release.json` binds service/version, platform, component images, Bridge/Obsidian/model, schema bounds, exact dependency tuple and individual bundle hashes. `bootstrap.sh` embeds the narrow verifier and public identity; it names an immutable version URL. RSA-PSS signing is a separate protected operation.
 
+Supply the pinned Servitor installer archive via `--servitor-installer`. Put the
+signed Servitor Backup manifest, its detached signature and the Linux amd64 payload
+in the `servitor-backup/` subdirectory of `--host-helper-bundles`. Put the signed
+Gryphon manifest and its Linux x64 archive in the same root under `gryphon/`. Pass
+the signed Wyvern manifest and signature directory via `--wyvern-bundle`.
+The immutable release identifiers and hashes are recorded under `.release/`;
+the builder verifies signatures and pins before adding any host asset to the bundle.
+
 The release contains the Compose bundle, manifest and detached signature, bootstrap, public key and checksums, with SBOM/provenance, qualification results and known-problem evidence added by the release gate. Private release keys, `.env`, provider credentials, user Vaults and local integration fixtures never belong in a public artifact. Local qualification signers/registry/TLS fixtures are explicitly unpublished.
 
 ## Apply and automatic recovery
 
-This is the required current workflow under central Parts 03 §13.2 and 05 §34.
-The inspected source implements saved-copy protocol 2 but has a storage/limit
-gap documented in [Conformance](conformance.md). Earlier disk-preimage and
-24-hour-spool instructions are superseded.
+Central Parts 03 §13.2 and 05 §34 define saved-copy protocol 2. Core stages the
+update ZIP in the private `/run/mastermind-update` tmpfs and requires the configured
+decoded-size ceiling to fit the mount. Signed-host update and recovery qualification
+is tracked in [Conformance](conformance.md).
 
 1. Discover and select an exact compatible application version. Show its scope
    and recovery consequences before the operator's one confirmation.
@@ -68,7 +76,7 @@ Part 05 §35. Do not silently downgrade the protocol or use an undocumented old-
 restart command as migration. Later previous-version operations remain scoped to
 the recorded own-head job and must state whether data is preserved or restored.
 
-Shared Updater/Neptune/Gryphon/Wyvern install/check/update runs through
+Shared Servitor, Servitor Backup, Gryphon and Wyvern operations run through
 `sudo servitor tui`, with exact version and shared impact confirmation. Those binary
 operations do not use the application ZIP workflow. The installed service never
 owns or uninstalls the shared agents.
@@ -81,7 +89,7 @@ The verification workflow runs on pull requests, main pushes, plain `v*` tags an
 
 Before any push, review the complete outgoing diff for backup/recovery, update/rollback, embedded Documentation, technical docs/root README, security, public discovery applicability and private exposure. Every applicable area needs evidence. The Part 12 gate includes each active catalog ID exactly once, binds both source and catalog revisions, rejects stale/duplicate/omitted/UNKNOWN/FAIL records, and runs before signing-key access. Signature/asset checks finish before publication or discovery aliases move.
 
-Tests include real host bootstrap, non-root permissions, malformed signatures/bundles, both independent Neptune pipelines, 350 MiB backup/restore/handoff, failed-update recovery, browser/capability boundaries and the bounded native Runtime regression. Per the [owner's acceptance decisions](acceptance-decisions.md), eight-hour endurance and actual 8 GiB payload transfer are excluded and remain explicitly not tested. Updater's bounded transport check sends 4 MiB and rejects oversized declarations before allocation. The current ledger records unfinished gates; this document describes the required release procedure and does not claim that an unpublished candidate is production released.
+Tests include real host bootstrap, non-root permissions, malformed signatures/bundles, all three Servitor Backup enrollment profiles, 350 MiB backup/restore/handoff, failed-update recovery, browser/capability boundaries and the bounded native Runtime regression. Per the [owner's acceptance decisions](acceptance-decisions.md), eight-hour endurance and actual 8 GiB payload transfer are excluded and remain explicitly not tested. Updater's bounded transport check sends 4 MiB and rejects oversized declarations before allocation. The current ledger records unfinished gates; this document describes the required release procedure and does not claim that an unpublished candidate is production released.
 
 ## Protected promotion workflow
 
