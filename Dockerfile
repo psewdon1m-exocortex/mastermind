@@ -4,7 +4,7 @@ COPY packages/weaver/src/mastermind_weaver /mastermind_weaver
 FROM scratch AS bridge_source
 COPY bridge/dist /bundle
 
-FROM python:3.12-slim-trixie@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app

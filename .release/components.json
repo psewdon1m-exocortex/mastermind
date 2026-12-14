@@ -1,0 +1,27 @@
+{
+  "components": {
+    "bridge": {
+      "assets": {
+        "SHA256SUMS": "920953d89a58be9f3951438ae435aa3a1e9dec6329d531de17166b46a975554e",
+        "bridge-release.json": "33f54d9a34406c927355b7bb8090274538b0b0efc0afef0c521ef6ee17abace0",
+        "main.js": "d10281f84d7615537a96b73e0f9040982fb8c8b08229ac72f1fd2e90761bb9da",
+        "manifest.json": "be3babe4fa73588e8268d3718bbda61f875ff922da80d0b3b5f17b422af7c6b2",
+        "mastermind-bridge-0.1.1.zip": "2eee6262d687ec79408c5841ac41914230490f7d3975dd3b98c39dcc3bc3866b",
+        "styles.css": "0cac1c5f28db0139906ff988e717447feb5a140a58d6301219d42ef3c385d2c5"
+      },
+      "revision": "01631c857505fd0286e72b1ee6018ff9f1e7aede",
+      "tag": "bridge-v0.1.1",
+      "version": "0.1.1"
+    },
+    "weaver": {
+      "assets": {
+        "mastermind_weaver-0.0.1-py3-none-any.whl": "8e9fd31a693efc42d313b5be00645659d3bcd8af015429b3c08d7c12a554954b",
+        "weaver-release.json": "39847d63b24d7e2517cccb190f1ede1bcf6cdf91da1eb528915b63df038ef3c2"
+      },
+      "revision": "01631c857505fd0286e72b1ee6018ff9f1e7aede",
+      "tag": "weaver-v0.0.1",
+      "version": "0.0.1"
+    }
+  },
+  "schema": "mastermind.component-inputs.v1"
+}

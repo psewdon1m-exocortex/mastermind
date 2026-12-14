@@ -8,7 +8,8 @@ from pathlib import Path
 
 BUILD_INPUTS = ["Dockerfile", "Dockerfile.runtime", "Dockerfile.worker", ".dockerignore", ".gitattributes", "component-lock.json",
                 "requirements.lock", "requirements.worker.lock", "embedding-model.lock.json", "worker-browser.lock.json",
-                "scripts/install_worker_browser.py", "src", "runtime", "bridge", "bin"]
+                "curator-model.lock.json", "scripts/install_worker_browser.py", "src", "runtime", "bridge", "bin",
+                "packages/weaver", ".release/components.json"]
 
 
 def config_identity(archive, digest):
