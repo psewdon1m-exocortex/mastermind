@@ -4,9 +4,9 @@ import re
 import time
 from pathlib import PurePosixPath
 
-from ..errors import DomainError
-from ..fs import resolve, sha_bytes
+from .errors import DomainError
 from .graph import Graph, Scope, digest
+from .paths import resolve, sha_bytes
 from .template import DEFAULT_PATH, DEFAULT_TEMPLATE, parse
 
 DEFAULTS = {"revision": 0, "schema": "context-indexing.settings.v1", "output_dir": "root/crusher",

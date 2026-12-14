@@ -3,7 +3,7 @@ import json
 import math
 from pathlib import Path
 
-from ..errors import DomainError
+from .errors import DomainError
 from .graph import Graph, Scope
 
 VERSION = "crusher.placement.v1"

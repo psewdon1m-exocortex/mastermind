@@ -1,4 +1,4 @@
-"""Own-head Neptune initialization through the host Updater; setup codes stay in memory."""
+"""Own-head backup worker initialization; setup codes stay in memory."""
 import asyncio
 import re
 import secrets
@@ -13,13 +13,29 @@ from .fs import atomic_json, open_under
 STATES = {"REQUESTED", "INSTALLING", "ENROLLING", "COMPLETED", "FAILED"}
 
 
-def complete_profile(result):
-    project = result.get("project", {})
-    mirror, reader = project.get("mirror") or {}, project.get("reader") or {}
-    return result.get("product") == "neptune-linux" and project.get("projectId") == "mastermind" \
-        and type(project.get("enabled")) is bool and mirror.get("root") == "mastermind" \
-        and mirror.get("mode") == "zip-tree" and reader.get("root") == "root" \
-        and reader.get("capability") == "neptune.resource-reader.v1" and reader.get("credential_ready") is True
+async def backup_profile(service, result):
+    """Confirm selected pipelines against the policy tied to the same local registration."""
+    project = result.get("project")
+    if result.get("product") != "neptune-linux" or not isinstance(project, dict) \
+            or project.get("projectId") != "mastermind" or type(project.get("enabled")) is not bool:
+        return []
+    policy = await asyncio.to_thread(service.backup_policy.client.policy)
+    archive = policy.get("archive")
+    scope = policy.get("scope")
+    if policy.get("schema") != "exocortex.backup.policy.v1" or not isinstance(scope, dict) \
+            or scope.get("service") != "mastermind" or not isinstance(archive, dict) \
+            or type(archive.get("available", True)) is not bool:
+        return []
+    capabilities = ["archive"] if archive.get("available", True) else []
+    mirror, reader = project.get("mirror"), project.get("reader")
+    if policy.get("mirror") is None and scope.get("mirrorRoot") is None:
+        return capabilities if mirror is None and reader is None else []
+    if scope.get("mirrorRoot") == "mastermind" and isinstance(policy.get("mirror"), dict) \
+            and isinstance(mirror, dict) and mirror.get("root") == "mastermind" and mirror.get("mode") == "zip-tree" \
+            and isinstance(reader, dict) and reader.get("root") == "root" \
+            and reader.get("capability") == "neptune.resource-reader.v1" and reader.get("credential_ready") is True:
+        return [*capabilities, "mirror", "reader"]
+    return []
 
 
 class AgentLifecycle:
@@ -113,9 +129,11 @@ class AgentLifecycle:
                 result = self.accept(job)
             if job["state"] == "COMPLETED":
                 observed = await self.service.neptune.control("status")
-                if complete_profile(observed):
-                    await self.service.neptune.request("resources", "root", limit=1)
-                    result = self.save(state="COMPLETED", error=None, capabilities=["archive", "mirror", "reader"])
+                capabilities = await backup_profile(self.service, observed)
+                if capabilities:
+                    if "reader" in capabilities:
+                        await self.service.neptune.request("resources", "root", limit=1)
+                    result = self.save(state="COMPLETED", error=None, capabilities=capabilities)
                     self.service.audit.emit("neptune.initialize", actor="owner", target="mastermind")
                 else:
                     result = self.save(state="FAILED", error="NEPTUNE_PARTIAL_CONFIGURATION")

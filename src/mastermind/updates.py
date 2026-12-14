@@ -18,6 +18,7 @@ from .errors import DomainError
 from .fs import atomic_json, durable_tree, remove_private_tree, sha_file
 from .restore import database_digest, tree_digest
 from .secret_store import read_credential_file
+from .update_storage import staging_root, update_zip_limit, verify_staging
 
 TERMINAL = {"COMPLETED", "ROLLED_BACK", "FAILED"}
 BEFORE_APPLY = {"PREPARING", "QUIESCING", "SNAPSHOT", "WAITING_SAVED", "DOWNLOADING", "UPLOADING", "SAVED", "SPOOLING"}
@@ -68,6 +69,7 @@ class Updates:
         self.service, self.config = service, service.config
         self.directory = self.config.home / "recovery" / "updates"
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.staging = staging_root(self.config)
         self.path = self.directory / "active.json"
         self.lock = threading.RLock()
         self.record = self.read()
@@ -178,7 +180,7 @@ class Updates:
         try:
             helper = self.updater.call("GET", "/v1/health", timeout=5)
             if helper.get("service") != "updater" or "mastermind.saved-copy.v2" not in helper.get("capabilities", []):
-                raise DomainError("UPDATER_INCOMPATIBLE", "Upgrade the shared Updater to the saved-copy group protocol first.", 409)
+                raise DomainError("UPDATER_INCOMPATIBLE", "Upgrade Servitor to the saved-copy group protocol first.", 409)
             preparation = {"request_id": request_id, "version": version}
             if self.record.get("rollback_of"):
                 preparation["rollback_of"] = self.record["rollback_of"]
@@ -192,8 +194,9 @@ class Updates:
             backup.secrets.read("recovery_recipient")
             backup.secrets.read("recovery_identity")  # automatic rollback must already be recoverable
             with backup.spool.lock.acquire(timeout=0):
-                backup.spool.reserve(backup.estimate() * 8)
-                folder = self.directory / request_id
+                verify_staging(self.config, backup.estimate() * 4 + 32 * 1024**2)
+                folder = self.staging / request_id
+                folder.mkdir(mode=0o700, exist_ok=self.config.test_mode)
                 self.save(phase="QUIESCING")
                 with ExitStack() as retained:
                     with snapshot_budget():
@@ -239,6 +242,10 @@ class Updates:
         if not self.record:
             return
         folder = self.directory / self.record["request_id"]
+        if self.staging != self.directory and self.staging.is_mount() and not self.staging.is_symlink():
+            transient = self.staging / self.record["request_id"]
+            if transient.exists():
+                remove_private_tree(transient, self.staging)
         archive = folder / "mastermind-backup.zip"
         archive.unlink(missing_ok=True)
         # Old active journals can still require their retained preimage. New protocol journals never do.
@@ -260,7 +267,10 @@ class Updates:
         archive = folder / "mastermind-backup.zip"
         try:
             backup.pack(snapshot, boundary, archive)
-            self.save(phase="WAITING_SAVED", size=archive.stat().st_size, sha256=sha_file(archive),
+            size = archive.stat().st_size
+            if not 0 < size <= update_zip_limit(self.config):
+                raise DomainError("UPDATE_ZIP_TOO_LARGE", "The encrypted ZIP exceeds the Mastermind update limit.", 413)
+            self.save(phase="WAITING_SAVED", size=size, sha256=sha_file(archive),
                       save_expires_at=time.time() + SAVED_WAIT_SECONDS, download_consumed=False, download_complete=False)
         finally:
             remove_private_tree(snapshot, folder)
@@ -270,7 +280,7 @@ class Updates:
             if not self.record or self.record["request_id"] != request_id or self.record["phase"] != "WAITING_SAVED" \
                     or self.record.get("download_consumed") or time.time() >= self.record["save_expires_at"]:
                 raise DomainError("BACKUP_UNAVAILABLE", "Create a fresh backup; this download is unavailable.", 409)
-            path = self.directory / request_id / "mastermind-backup.zip"
+            path = self.staging / request_id / "mastermind-backup.zip"
             if path.is_symlink() or not path.is_file() or path.stat().st_size != self.record["size"]:
                 raise DomainError("BACKUP_UNAVAILABLE", "The transient backup is unavailable.", 409)
             stream = path.open("rb")
@@ -282,7 +292,7 @@ class Updates:
             if not self.record or self.record["request_id"] != request_id:
                 return
             if not complete:
-                (self.directory / request_id / "mastermind-backup.zip").unlink(missing_ok=True)
+                (self.staging / request_id / "mastermind-backup.zip").unlink(missing_ok=True)
             if self.record["phase"] == "DOWNLOADING":
                 self.save(phase="WAITING_SAVED", download_consumed=True, download_complete=bool(complete),
                           save_expires_at=time.time() + SAVED_WAIT_SECONDS)
@@ -295,7 +305,7 @@ class Updates:
                 return
             self.save(phase="SPOOLING", save_expires_at=time.time() + 3600)
             record = dict(self.record)
-        path = self.directory / request_id / "mastermind-backup.zip"
+        path = self.staging / request_id / "mastermind-backup.zip"
         spool = None
         root = "/v1/heads/" + self.config.updater_head_id
         try:
@@ -409,7 +419,7 @@ class Updates:
                     raise DomainError("UPDATE_CONFLICT", "The upload outlived its update barrier.", 409)
                 self.save(phase="SAVED", spool_id=spool["spool_id"], operator_saved=True)
                 self.wake.set()
-                (self.directory / request_id / "mastermind-backup.zip").unlink(missing_ok=True)
+                (self.staging / request_id / "mastermind-backup.zip").unlink(missing_ok=True)
                 return self.public()
         except BaseException:
             if spool:

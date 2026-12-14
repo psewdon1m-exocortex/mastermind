@@ -1,7 +1,7 @@
 """At-most-once local Curator proposals with a strict evidence/authority boundary."""
 import time
 
-from ..errors import DomainError
+from .errors import DomainError
 from .graph import digest
 from .pipeline import bounded
 

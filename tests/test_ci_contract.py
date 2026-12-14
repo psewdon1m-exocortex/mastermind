@@ -41,21 +41,26 @@ def test_plain_validation_cannot_publish_and_actions_match_immutable_lock():
                 assert digest == lock[action]["sha"]
 
 
-def test_bridge_build_is_read_only_and_only_its_tag_can_publish_verified_artifacts():
-    body = (ROOT / ".github/workflows/bridge.yml").read_text("utf-8")
+@pytest.mark.parametrize("component", ["bridge", "weaver"])
+def test_component_build_is_read_only_and_only_its_tag_can_publish_verified_artifacts(component):
+    body = (ROOT / f".github/workflows/{component}.yml").read_text("utf-8")
     workflow = yaml.load(body, Loader=yaml.BaseLoader)
     assert set(workflow["on"]) == {"pull_request", "push", "workflow_dispatch"}
-    assert workflow["on"]["push"] == {"branches": ["main"], "tags": ["bridge-v*"]}
+    assert workflow["on"]["push"]["branches"] == ["main"]
+    assert workflow["on"]["push"]["tags"] == [f"{component}-v*"]
+    assert workflow["on"]["pull_request"]["paths"] == workflow["on"]["push"]["paths"]
     assert workflow["permissions"] == {"contents": "read"}
     build, publish = workflow["jobs"]["build"], workflow["jobs"]["publish"]
     assert build.get("permissions", workflow["permissions"]) == {"contents": "read"}
     assert "github.token" not in json.dumps(build) and "secrets." not in body
-    assert publish["needs"] == "build" and publish["permissions"] == {"contents": "write"}
-    assert publish["if"] == "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/bridge-v')"
+    assert publish["needs"] == "build"
+    assert publish["permissions"] == {"contents": "write", "id-token": "write", "attestations": "write"}
+    assert publish["if"] == f"github.event_name == 'push' && startsWith(github.ref, 'refs/tags/{component}-v')"
     assert all(not job["runs-on"].startswith("self-hosted") for job in (build, publish))
     assert not any("npm " in step.get("run", "") for step in publish["steps"])
-    assert "bridge_release.py verify" in publish["steps"][-2]["run"]
-    assert "GH_TOKEN" not in publish["steps"][-2].get("env", {})
+    verification = next(step for step in publish["steps"] if f"{component}_release.py verify" in step.get("run", ""))
+    assert "GH_TOKEN" not in verification.get("env", {})
+    assert publish["steps"][-2]["uses"].startswith("actions/attest-build-provenance@")
     assert publish["steps"][-1]["env"]["GH_TOKEN"] == "${{ github.token }}"
     lock = json.loads((ROOT / ".github/actions.lock.json").read_text("utf-8"))
     for job in (build, publish):

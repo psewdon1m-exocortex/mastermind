@@ -211,6 +211,23 @@ def test_bridge_references_and_activity_use_separate_scope(api):
     assert service.state.one("SELECT COUNT(*) AS count FROM activity")["count"] == 1
 
 
+def test_bridge_activity_accepts_installed_plugin_with_independent_version(api, monkeypatch):
+    from dataclasses import replace
+
+    client, service = api
+    artifacts = service.config.home / "bridge"
+    artifacts.mkdir()
+    (artifacts / "manifest.json").write_text(
+        '{"id":"mastermind-bridge","version":"8.2.1"}', encoding="utf-8")
+    monkeypatch.setattr(service, "config", replace(service.config, bridge_artifacts=artifacts))
+    body = {"version": "8.2.1", "epoch": service.activity.epoch, "events": [
+        {"id": "independent-version", "kind": "EDIT", "path": "Note.md", "occurred_at": time.time()},
+    ]}
+    headers = {"Authorization": "Bearer bridge-test-token"}
+    assert client.post("/internal/bridge/events", json=body, headers=headers).status_code == 200
+    assert client.post("/internal/bridge/events", json={**body, "version": __version__}, headers=headers).status_code == 422
+
+
 @pytest.mark.parametrize("version", [None, "0.0.1", "999.0.0", True])
 def test_bridge_activity_rejects_incompatible_build_before_persisting(api, version):
     client, service = api

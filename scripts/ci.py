@@ -14,6 +14,7 @@ from pathlib import Path
 
 from docker_paths import bind_path
 from image_candidate import reuse
+from component_inputs import check as check_component_inputs
 from validate_repository import versions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +34,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ref", default=os.environ.get("GITHUB_REF", ""))
     parser.add_argument("--images", action="store_true")
+    parser.add_argument("--component-inputs", type=Path, help="Verified published Bridge and Weaver inputs")
     parser.add_argument("--secrets", action="store_true")
     parser.add_argument("--reuse-images", type=Path, help="Verified unchanged OCI candidate; avoid rebuilding after qualification-only edits")
     args = parser.parse_args()
@@ -81,13 +83,22 @@ def main():
             run("shell-" + path.stem, ["sh", "-n", str(path)])
         for path in sorted((ROOT / "scripts").glob("*.cjs")):
             run("syntax-" + path.stem, ["node", "--check", str(path)])
-        run("bridge-check", [npm, "--prefix", "bridge", "run", "check"])
-        run("bridge-tests", [npm, "--prefix", "bridge", "test"])
-        run("bridge-build", [npm, "--prefix", "bridge", "run", "build"])
-        run("bridge-release-tests", [sys.executable, "-m", "unittest", "discover", "-s", "bridge/tests", "-p", "test_release.py", "-v"])
-        # Portable-export tests consume the freshly built Bridge, which is an
-        # ignored build output and therefore deliberately absent from git archive.
-        shutil.copytree(ROOT / "bridge/dist", source / "bridge/dist")
+        if args.component_inputs:
+            if not args.images or args.reuse_images:
+                raise ValueError("Published module inputs require a fresh image build")
+            args.component_inputs = args.component_inputs.resolve()
+            run("published-components", [sys.executable, "scripts/component_inputs.py", "check",
+                                         "--output", str(args.component_inputs)])
+            result["component_inputs"] = check_component_inputs(args.component_inputs)["components"]
+            bridge = args.component_inputs / "bridge/bundle"
+        else:
+            run("bridge-check", [npm, "--prefix", "bridge", "run", "check"])
+            run("bridge-tests", [npm, "--prefix", "bridge", "run", "test"])
+            run("bridge-build", [npm, "--prefix", "bridge", "run", "build"])
+            run("bridge-release-tests", [sys.executable, "-m", "unittest", "discover",
+                                        "-s", "bridge/tests", "-p", "test_release.py", "-v"])
+            bridge = ROOT / "bridge/dist"
+        shutil.copytree(bridge, source / "bridge/dist")
         if args.images or args.reuse_images:
             run("offline-model", [sys.executable, "scripts/fetch_embedding_model.py"])
             run("offline-curator", [sys.executable, "scripts/fetch_curator_model.py"])
@@ -98,10 +109,30 @@ def main():
             for component in (() if args.reuse_images else ("core", "runtime", "worker")):
                 tag = "mastermind-" + component + ":ci-" + revision[:12]
                 command = ["docker", "build", "-f", "Dockerfile" + ("" if component == "core" else "." + component), "-t", tag]
+                if args.component_inputs:
+                    command += ["--build-context", "weaver_source=" + str(args.component_inputs / "weaver")]
+                    if component != "worker":
+                        command += ["--build-context", "bridge_source=" + str(args.component_inputs / "bridge")]
                 if component == "worker":
                     command += ["--build-context", "embedding=" + str(ROOT / ".local/models/multilingual-e5-small")]
                     command += ["--build-context", "curator=" + str(ROOT / ".local/models/curator")]
                 run("image-" + component, [*command, "."])
+                if args.component_inputs:
+                    expected = result["component_inputs"]
+                    report = (
+                        "from mastermind_weaver import __version__; print(__version__)"
+                        if component == "worker" else
+                        "from pathlib import Path; from mastermind.bridge_artifacts import bridge_version; "
+                        "from mastermind_weaver import __version__; print(__version__ + ' ' + bridge_version(Path('/app/bridge')))"
+                    )
+                    actual = subprocess.check_output(
+                        ["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+                         "--entrypoint", "python", tag, "-c", report], cwd=ROOT, text=True).split()
+                    require_versions = [expected["weaver"]["version"]]
+                    if component != "worker":
+                        require_versions.append(expected["bridge"]["version"])
+                    if actual != require_versions:
+                        raise ValueError("Image component versions differ from the verified published pins")
                 images[component] = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", tag], text=True).strip()
                 if not re.fullmatch(r"sha256:[a-f0-9]{64}", images[component]):
                     raise ValueError("Image build did not yield an immutable identity")

@@ -50,7 +50,7 @@ server {
         proxy_send_timeout 12h;
     }
     location ~ ^/api/owner/updates/[a-f0-9]+/saved-backup$ {
-        client_max_body_size 8g;
+        client_max_body_size 128m;
         client_body_timeout 120s;
         include /opt/exocortex/mastermind/packaging/nginx/mastermind-proxy.conf;
         proxy_read_timeout 3600s;

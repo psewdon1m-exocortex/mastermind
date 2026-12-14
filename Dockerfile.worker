@@ -1,3 +1,6 @@
+FROM scratch AS weaver_source
+COPY packages/weaver/src/mastermind_weaver /mastermind_weaver
+
 FROM python:3.12-slim-trixie@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea AS browser
 COPY worker-browser.lock.json /browser.lock.json
 COPY scripts/install_worker_browser.py /install-browser.py
@@ -18,6 +21,7 @@ RUN python -m playwright install-deps chromium \
 COPY --from=browser /browser /opt/mastermind/browser
 COPY worker-browser.lock.json /app/worker-browser.lock.json
 COPY src /app/src
+COPY --from=weaver_source /mastermind_weaver /app/src/mastermind_weaver
 COPY runtime/worker-chromium /app/runtime/worker-chromium
 RUN chmod 755 /app/runtime/worker-chromium
 COPY embedding-model.lock.json /app/embedding-model.lock.json

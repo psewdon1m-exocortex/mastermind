@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .agent_lifecycle import AgentLifecycle, complete_profile
+from .agent_lifecycle import AgentLifecycle, backup_profile
 from .errors import DomainError
 from .fs import open_under
 from .operator import Operator
@@ -75,10 +75,14 @@ def install_operator(app, service, owner, bounded_json):
                 if result.get("product") != "neptune-linux" or not isinstance(result.get("project"), dict):
                     raise DomainError("NEPTUNE_INCOMPATIBLE", "Unexpected backup worker identity.", 503)
                 project = result["project"]
-                return {**base, "state": "UNLINKING" if project.get("unlinking") else "LINKED" if complete_profile(result) else "PARTIAL_CONFIGURATION", "installed": True, "socket_reachable": True,
-                        "authenticated": True, "version": result.get("version"), "archive_enabled": project.get("enabled"),
-                        "mirror_enabled": (project.get("mirror") or {}).get("enabled"),
-                        "reader_configured": project.get("reader") is not None}
+                unlinking = bool(project.get("unlinking"))
+                capabilities = [] if unlinking else await backup_profile(service, result)
+                state = "UNLINKING" if unlinking else "LINKED" if capabilities else "PARTIAL_CONFIGURATION"
+                return {**base, "state": state, "installed": True, "socket_reachable": True,
+                        "authenticated": True, "version": result.get("version"), "capabilities": capabilities,
+                        "archive_enabled": project.get("enabled") if "archive" in capabilities else None,
+                        "mirror_enabled": project["mirror"].get("enabled") if "mirror" in capabilities else None,
+                        "reader_configured": "reader" in capabilities}
             except DomainError as error:
                 return {**base, "state": "NOT_CONFIGURED" if error.code == "NEPTUNE_NOT_CONFIGURED" else "UNAVAILABLE",
                         "code": error.code, "installed": None, "socket_reachable": None, "authenticated": False}

@@ -13,8 +13,8 @@ Source repository: [psewdon1m-exocortex/mastermind](https://github.com/psewdon1m
 The `Verify` workflow runs on pushes to `main`, pull requests and manual dispatch. Source
 verification and protected release publication are separate gates.
 
-The [standalone Mastermind Bridge](bridge/README.md) has its own tested download
-packages and `bridge-v*` prereleases for manual installation in desktop Obsidian.
+[Mastermind Bridge](bridge/README.md) publishes `bridge-v*` desktop plugin packages.
+[Weaver](packages/weaver/README.md) publishes `weaver-v*` Python wheels.
 
 Mastermind keeps the canonical knowledge base as ordinary Markdown and assets in
 an Obsidian Vault. The owned web interface provides search, activity, sharing,
@@ -26,7 +26,7 @@ Core coordinates every managed write and recovery boundary. The Worker has no
 Vault mount or commit privilege. Kernel/Volt own shell secrets; community plugin
 data inside `.obsidian` remains opaque. The central enrollment contract supports
 archive, mirror or both, with the scoped Saturn reader accompanying mirror.
-The host Updater handles the signed three-image update and rollback transaction.
+Servitor handles the signed three-image update and rollback transaction.
 
 The development version is **0.1.0**. Current acceptance evidence and remaining
 gates are recorded in [IMPLEMENTATION](.docs/IMPLEMENTATION.md). Development images
@@ -34,7 +34,8 @@ and local producer candidates are not published releases. See the exact
 [producer patch lock](.docs/compatibility.json) and
 [final requirements](.docs/requirements.md).
 
-For local development, generate disposable credentials with
+For local Python development, install Weaver with `python -m pip install -e packages/weaver`.
+Generate disposable credentials with
 `python scripts/prepare_local.py` (root on Linux), build the Bridge with `npm ci && npm run build`
 inside `bridge`, fetch the locked models with `python scripts/fetch_embedding_model.py`
 and `python scripts/fetch_curator_model.py`, and use

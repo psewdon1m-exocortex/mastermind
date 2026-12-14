@@ -11,7 +11,7 @@ api = api_fixture
 CODE = 'A'*32
 
 
-def setup(service, monkeypatch, *, lost=False, partial=False):
+def setup(service, monkeypatch, *, lost=False, partial=False, archive=True, mirror=True):
     monkeypatch.setattr(service, 'config', replace(service.config, updater_socket='/fixture/updater.sock',
         updater_token_file=service.config.home / 'generated-token'))
     calls, jobs = [], []
@@ -30,21 +30,36 @@ def setup(service, monkeypatch, *, lost=False, partial=False):
     async def control(action):
         assert action == 'status'
         return {'product': 'neptune-linux', 'project': {'projectId': 'mastermind', 'enabled': False,
-            'mirror': {'root': 'mastermind', 'mode': 'zip-tree'}, 'reader': None if partial else
+            'mirror': {'root': 'mastermind', 'mode': 'zip-tree'} if mirror else None,
+            'reader': None if partial or not mirror else
                 {'root': 'root', 'capability': 'neptune.resource-reader.v1', 'credential_ready': True}}}
+    def policy():
+        return {
+            'schema': 'exocortex.backup.policy.v1',
+            'scope': {'service': 'mastermind', 'mirrorRoot': 'mastermind' if mirror else None},
+            'archive': {'available': archive, 'enabled': False, 'intervalHours': 24},
+            'mirror': {'enabled': False, 'intervalMinutes': 1440} if mirror else None,
+        }
+    monkeypatch.setattr(service.backup_policy.client, 'policy', policy)
     monkeypatch.setattr(service.updates.updater, 'call', call)
     monkeypatch.setattr(service.neptune, 'control', control)
     async def reader(operation, path, **kwargs):
+        assert mirror, 'Archive-only enrollment must not query the resource reader'
         assert (operation, path, kwargs) == ('resources', 'root', {'limit': 1})
         return {'entries': [], 'next_cursor': None}
     monkeypatch.setattr(service.neptune, 'request', reader)
     return calls, jobs
 
 
-def test_initialization_uses_own_updater_head_and_verifies_three_scopes(api, monkeypatch):
+@pytest.mark.parametrize(('archive', 'mirror', 'capabilities'), [
+    (True, False, ['archive']),
+    (False, True, ['mirror', 'reader']),
+    (True, True, ['archive', 'mirror', 'reader']),
+])
+def test_initialization_uses_own_head_and_verifies_selected_scopes(api, monkeypatch, archive, mirror, capabilities):
     client, service = api
     authenticate(client)
-    calls, jobs = setup(service, monkeypatch)
+    calls, jobs = setup(service, monkeypatch, archive=archive, mirror=mirror)
     result = client.post('/api/owner/agents/neptune/enroll', json={'code': CODE})
     assert result.status_code == 200 and result.json()['state'] == 'INSTALLING'
     request = calls[0][2]
@@ -56,7 +71,11 @@ def test_initialization_uses_own_updater_head_and_verifies_three_scopes(api, mon
     jobs[0]['state'] = 'COMPLETED'
     completed = client.get('/api/owner/agents/neptune/initialization').json()
     assert completed['state'] == 'COMPLETED'
-    assert completed['capabilities'] == ['archive', 'mirror', 'reader']
+    assert completed['capabilities'] == capabilities
+    worker = client.get('/api/owner/agents').json()['neptune']
+    assert worker['state'] == 'LINKED' and worker['capabilities'] == capabilities
+    assert worker['reader_configured'] is mirror
+    assert worker['archive_enabled'] is (False if archive else None)
     assert CODE not in str(completed)
 
 

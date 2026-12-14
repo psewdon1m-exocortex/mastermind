@@ -3,12 +3,12 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from mastermind.weaver.graph import Graph
+from mastermind.weaver.knowledge import Knowledge
 
 from mastermind.audit import Audit
 from mastermind.errors import DomainError
 from mastermind.weaver import Lookup, Scope, Similar, Walk, Weaver
-from mastermind.weaver.graph import Graph
-from mastermind.weaver.knowledge import Knowledge
 
 
 @pytest.fixture
@@ -20,9 +20,10 @@ def weaver(service):
 
 
 def test_legacy_imports_share_the_same_engine_and_persisted_configuration(weaver):
+    from mastermind.weaver.bibliotekar import Bibliotekar
+
     from mastermind.context_indexing import ContextIndexing
     from mastermind.context_indexing.curator import Curator
-    from mastermind.weaver.bibliotekar import Bibliotekar
     assert ContextIndexing is Weaver and Curator is Bibliotekar
     weaver.service.state.set_setting('context_indexing', {'curator_enabled': True, 'revision': 7})
     assert weaver.settings.get()['revision'] == 7

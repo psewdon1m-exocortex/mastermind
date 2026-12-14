@@ -1,0 +1,29 @@
+{
+  "schema": "mastermind.host-services.v1",
+  "services": {
+    "kernel": {
+      "version": "0.4.10",
+      "tag": "kernel-v0.4.10",
+      "revision": "5d071a27b0f344ec7dfe32e475842209a7ab22c1",
+      "manifest_sha256": "5f411b3b5349fb142d19ca3e59e2770ba630938a2f8ae9034c6cbf1caf4eb45f"
+    },
+    "volt": {
+      "version": "0.2.19",
+      "tag": "volt-v0.2.19",
+      "revision": "e919d562cd33ba35d50cecf2b5bc670d243add5c",
+      "manifest_sha256": "a545f83895b487a9b1330cb4255e76c5f9b6446fb77cbc2f79e77a5c99c024bd"
+    },
+    "saturn": {
+      "version": "0.2.22",
+      "tag": "saturn-v0.2.22",
+      "revision": "b67eacf06e77c24ec3dad143d411d7532c66da2b",
+      "manifest_sha256": "a3004cace3ae08ee7b3d604104b677f42070a9d6e2ce894d4c0be10dc4fdb46a"
+    },
+    "chronos": {
+      "version": "0.2.16",
+      "tag": "chronos-v0.2.16",
+      "revision": "3f11831805da480a8860bae61f8cb61561f633f5",
+      "manifest_sha256": "5943740a97e9f45ba229ba92a26dfc17f8a243c990425e8a58231b552ecaf900"
+    }
+  }
+}

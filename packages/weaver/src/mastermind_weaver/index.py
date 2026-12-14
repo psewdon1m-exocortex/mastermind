@@ -8,10 +8,10 @@ from datetime import datetime
 
 import yaml
 
-from ..errors import DomainError
-from ..fs import sha_bytes
-from ..semantic import VECTOR
+from .errors import DomainError
 from .graph import digest
+from .paths import sha_bytes
+from .vectors import VECTOR
 
 VERSION = "context-indexing.profiles.v1"
 

@@ -23,18 +23,17 @@ def versions(root):
     python_version = next(ast.literal_eval(node.value) for node in namespace.body if isinstance(node, ast.Assign)
                           and any(isinstance(target, ast.Name) and target.id == "__version__" for target in node.targets))
     observed = [python_version]
-    for name in ("bridge/manifest.json", "bridge/package.json", "bridge/package-lock.json", "component-lock.json"):
-        observed.append(json.loads((root / name).read_text("utf-8"))["version"])
-    observed.append(json.loads((root / "bridge/package-lock.json").read_text("utf-8"))["packages"][""]["version"])
+    observed.append(json.loads((root / "component-lock.json").read_text("utf-8"))["version"])
     if (root / "package.json").exists():
         observed.extend(json.loads((root / name).read_text("utf-8"))["version"] for name in ("package.json", "package-lock.json"))
-    require(all(value == version for value in observed), "Service/Bridge/package versions disagree")
+    require(all(value == version for value in observed), "Mastermind package versions disagree")
     return version
 
 
 def links(root):
     require({p.name for p in root.glob("*.md")} == {"README.md"}, "Only README.md belongs at the repository root")
-    paths = [root / "README.md", root / "bridge/README.md", *sorted((root / ".docs").rglob("*.md"))]
+    paths = [root / "README.md", root / "bridge/README.md", root / "packages/weaver/README.md",
+             *sorted((root / ".docs").rglob("*.md"))]
     failures = []
     for path in paths:
         text = path.read_text("utf-8")
@@ -72,7 +71,7 @@ def inputs(root):
         stages = set()
         for line in (root / name).read_text("utf-8").splitlines():
             if line.startswith("FROM "):
-                require(re.fullmatch(r"FROM [a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}(?: AS [a-zA-Z0-9_-]+)?", line) or
+                require(line.split()[1] == "scratch" or re.fullmatch(r"FROM [a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}(?: AS [a-zA-Z0-9_-]+)?", line) or
                         line.split()[1] in stages, "Unpinned base image: " + name)
                 if " AS " in line:
                     stages.add(line.split(" AS ", 1)[1])

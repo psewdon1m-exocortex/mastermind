@@ -3,11 +3,11 @@ import math
 import re
 import statistics
 
-from ..errors import DomainError
-from ..references import parse
-from ..search_content import Corpus, content, sentences, terms
+from .errors import DomainError
+from .references import parse
 from .relevance import VERSION as RELEVANCE_VERSION
 from .relevance import judge
+from .search_content import Corpus, content, sentences, terms
 
 
 class Knowledge:

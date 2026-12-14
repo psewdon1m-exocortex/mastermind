@@ -1,8 +1,22 @@
 """Install only release-owned Bridge files; opaque user plugins remain untouched."""
 import json
+import re
 
 from .errors import DomainError
-from .fs import atomic_json, atomic_write_under, resolve, sha_file
+from .fs import atomic_json, atomic_write_under, open_under, resolve, sha_file
+
+
+def bridge_version(artifacts):
+    try:
+        with open_under(artifacts, "manifest.json") as stream:
+            manifest = json.loads(stream.read(4097))
+        version = manifest["version"]
+        if manifest.get("id") != "mastermind-bridge" or not isinstance(version, str) \
+                or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+            raise ValueError("Invalid Bridge version")
+        return version
+    except (OSError, ValueError, TypeError, KeyError):
+        raise DomainError("BRIDGE_INTEGRITY", "The bundled Bridge manifest is invalid.", 503) from None
 
 
 def install_bridge_files(vault, artifacts):

@@ -2,10 +2,11 @@
 import json
 import math
 import re
-import struct
 import threading
 import time
 from collections import OrderedDict
+
+from mastermind_weaver.vectors import VECTOR
 
 from .errors import DomainError
 from .fs import sha_bytes
@@ -14,7 +15,6 @@ from .search_content import chunk_text, prepare
 from .vector_engine import ExactSearch
 from .worker_client import WorkerClient
 
-VECTOR = struct.Struct("<384f")
 MAX_CHUNKS = 300000  # About 440 MiB of vectors; refuse, never silently drop notes.
 
 

@@ -1,9 +1,15 @@
 name: Verify
 on:
   pull_request:
+    paths-ignore: &component-paths
+      - 'bridge/**'
+      - 'packages/weaver/**'
+      - '.github/workflows/bridge.yml'
+      - '.github/workflows/weaver.yml'
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore: *component-paths
   workflow_call:
   workflow_dispatch:
 permissions:

@@ -29,8 +29,15 @@ def validate_intent(value):
         value.get("mirror") is not None and not interval(value.get("mirror"), "intervalMinutes", 10080)
     ):
         raise ValueError("Invalid automatic-backup recovery policy")
+    archive = value["archive"]
+    available = archive.get("available", True)
+    if type(available) is not bool or (not available and (archive["enabled"] or value.get("mirror") is None)):
+        raise ValueError("Invalid automatic-backup pipeline profile")
+    archive_intent = {key: archive[key] for key in ("enabled", "intervalHours")}
+    if not available:
+        archive_intent["available"] = False
     return {"schema": "exocortex.backup.intent.v1",
-            "archive": {k: value["archive"][k] for k in ("enabled", "intervalHours")},
+            "archive": archive_intent,
             "mirror": None if value.get("mirror") is None else {k: value["mirror"][k] for k in ("enabled", "intervalMinutes")},
             "sourceRevision": value.get("sourceRevision") if type(value.get("sourceRevision")) is int else None}
 
@@ -93,12 +100,19 @@ class BackupPolicy:
             raise NeptuneError("Policy verification is already active", 409)
         with self.lock:
             current = self.client.policy()
+            intent = validate_intent(pending["intent"])
+            archive = intent["archive"]
+            live_archive = current.get("archive")
+            if not isinstance(live_archive, dict) or live_archive.get("available", True) is not archive.get("available", True) \
+                    or (current.get("mirror") is None) != (intent["mirror"] is None):
+                raise NeptuneError("Restored backup pipelines differ from the enrolled profile", 409)
             if pending["expectedRevision"] is None:
                 pending["expectedRevision"] = current["revision"]
                 self.save_pending(pending, pending)
             try:
                 restored = self.client.policy("PUT", {"kind": "restore", "requestId": pending["requestId"],
-                    "expectedRevision": pending["expectedRevision"], "archive": pending["intent"]["archive"], "mirror": pending["intent"]["mirror"]})
+                    "expectedRevision": pending["expectedRevision"],
+                    "archive": {key: archive[key] for key in ("enabled", "intervalHours")}, "mirror": intent["mirror"]})
             except NeptuneError as error:
                 if error.status == 409:
                     self.save_pending(pending, {**pending, "expectedRevision": None, "requestId": str(uuid4()), "resume": None})

@@ -7,9 +7,9 @@ import re
 import time
 from itertools import pairwise
 
-from ..errors import DomainError
-from ..fs import sha_bytes
-from ..search_content import VERSION, Corpus, prepare, terms
+from .errors import DomainError
+from .paths import sha_bytes
+from .search_content import VERSION, Corpus, prepare, terms
 
 
 def note_id(path):

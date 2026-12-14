@@ -22,6 +22,7 @@ from .locking import FileMutex
 from .restore import database_digest, tree_digest
 from .secret_store import ShellSecrets, read_credential_file
 from .state import State
+from .update_storage import update_zip_limit, verify_staging
 
 
 def update_record(config, request_id):
@@ -60,9 +61,12 @@ def saved_preimage(config, folder, record, archive):
     if record.get("saved_copy_protocol") != 2:
         yield verify_preimage(folder, record), "snapshot.sqlite3"
         return
-    staging = folder / "unpack"
+    if archive.stat().st_size > update_zip_limit(config):
+        raise DomainError("UPDATE_ZIP_TOO_LARGE", "The saved ZIP exceeds the Mastermind update limit.", 413)
+    root = folder if config.test_mode else verify_staging(config, archive.stat().st_size * 3)
+    staging = root / ("restore-" + folder.name)
     if staging.exists():
-        remove_private_tree(staging, folder)
+        remove_private_tree(staging, root)
     staging.mkdir(mode=0o700)
     credential = (config.credential_directory or config.home / "bootstrap-credentials") / "kernel_token"
     def token():
@@ -83,7 +87,7 @@ def saved_preimage(config, folder, record, archive):
         yield checked, "restored.sqlite3"
     finally:
         kernel.close()
-        remove_private_tree(staging, folder)
+        remove_private_tree(staging, root)
 
 
 def migrate(config, request_id, version, schema):

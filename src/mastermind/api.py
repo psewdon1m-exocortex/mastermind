@@ -15,6 +15,7 @@ import httpx
 from fastapi import Depends, FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from mastermind_weaver import __version__ as weaver_version
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
@@ -24,6 +25,7 @@ from .audit import Audit
 from .auth import Auth
 from .backup import Backup, checked_json
 from .backup_policy import BackupPolicy, PolicyTransport
+from .bridge_artifacts import bridge_version
 from .config import Config
 from .coordinator import Coordinator
 from .crusher import Crusher
@@ -659,7 +661,9 @@ def create_app(config=None, service=None):
     async def events(request: Request):
         data = await bounded_json(request, 128*1024)
         batch = data.get("events")
-        if data.get("version") != __version__ or not isinstance(batch, list) or len(batch) > 100:
+        artifacts = context.config.bridge_artifacts
+        expected_version = bridge_version(artifacts) if artifacts is not None else __version__
+        if data.get("version") != expected_version or not isinstance(batch, list) or len(batch) > 100:
             raise DomainError("INVALID_ACTIVITY", "Bridge event envelope is invalid.", 422)
         return await asyncio.to_thread(context.activity.ingest, data)
 
@@ -756,12 +760,13 @@ def create_app(config=None, service=None):
                         raise DomainError("WORKER_UNAVAILABLE", "Worker failed functional verification.", 503)
                     payload.extend(chunk)
                 health = json.loads(payload)
-            if health.get("ready") is not True or health.get("version") != __version__:
+            if health.get("ready") is not True or health.get("version") != __version__ \
+                    or health.get("weaver_version") != weaver_version:
                 raise DomainError("WORKER_UNAVAILABLE", "Worker/model handshake did not match Core.", 503)
             context.updates.save(phase="FUNCTIONAL_PASSED")
             return {"verified": True, "version": __version__, "schema": 2, "vault": True, "worker": True,
                     "bridge_version": result.get("bridge_version"), "obsidian_version": result.get("obsidian_version"),
-                    "model_sha256": health.get("model_sha256")}
+                    "model_sha256": health.get("model_sha256"), "weaver_version": weaver_version}
         return await asyncio.to_thread(verify)
 
     class ExportResponse(StreamingResponse):

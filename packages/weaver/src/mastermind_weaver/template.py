@@ -8,10 +8,10 @@ import yaml
 from markdown_it import MarkdownIt
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..errors import DomainError
-from ..extractors import scrub
-from ..fs import sha_bytes
-from ..references import masked, note_tags
+from .errors import DomainError
+from .paths import sha_bytes
+from .references import masked, note_tags
+from .sanitization import scrub
 
 VERSION = "context-indexing.template.v1"
 DEFAULT_PATH = "root/templates/example crusher.md"

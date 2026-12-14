@@ -6,15 +6,28 @@ The candidate numeric version is `0.1.0`; earlier `0.0.x` versions are unpublish
 
 The separate [Bridge workflow](../.github/workflows/bridge.yml) builds and verifies
 manual-install plugin packages on pull requests, `main` pushes and manual dispatch.
-Only `bridge-v<version>` tag pushes publish a standalone Bridge prerelease. This
+Only `bridge-v<version>` tag pushes publish the stable Bridge component release. This
 channel retains the shared Bridge/Core version, contains no service images or
 bootstrap, and never promotes the service's stable/latest release. It does not
 change the protected whole-service gates below. Package inventory, installation,
 publication and retry instructions are in the [Bridge README](../bridge/README.md).
 
+## Embedded release inputs
+
+Each component publishes a stable release in its own tag family. Resolve the latest
+qualified pair with `python scripts/component_inputs.py refresh --output .local/components`.
+This validates the tag, signed GitHub build provenance and asset digests before
+writing `.release/components.json`. To reproduce a committed selection, use
+`prepare` in place of `refresh`. Use a new output directory for each staging run.
+
+Pass `--component-inputs .local/components` to `scripts/ci.py --images --secrets` for
+a candidate build. Docker receives the verified plugin files and wheel contents
+through named build contexts. The service manifest and release preflight bind
+these inputs to the exact tested images.
+
 ## Artifact contract
 
-`scripts/build_release.py build` assembles a deterministic bundle from three already-built immutable image references, a full source SHA, the pinned public key and qualified Updater bootstrap files. `mastermind-release.json` binds service/version, platform, component images, Bridge/Obsidian/model, schema bounds, exact dependency tuple and individual bundle hashes. `bootstrap.sh` embeds the narrow verifier and public identity; it names an immutable version URL. RSA-PSS signing is a separate protected operation.
+`scripts/build_release.py build` assembles a deterministic bundle from three already-built immutable image references, a full source SHA, the pinned public key and qualified Servitor bootstrap files and signed backup payload. `mastermind-release.json` binds service/version, platform, component images, Bridge/Obsidian/model, schema bounds, exact dependency tuple and individual bundle hashes. `bootstrap.sh` embeds the narrow verifier and public identity; it names an immutable version URL. RSA-PSS signing is a separate protected operation.
 
 The release contains the Compose bundle, manifest and detached signature, bootstrap, public key and checksums, with SBOM/provenance, qualification results and known-problem evidence added by the release gate. Private release keys, `.env`, provider credentials, user Vaults and local integration fixtures never belong in a public artifact. Local qualification signers/registry/TLS fixtures are explicitly unpublished.
 

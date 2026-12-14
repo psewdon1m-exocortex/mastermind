@@ -18,7 +18,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import __version__
-from .agent_lifecycle import complete_profile
+from .agent_lifecycle import backup_profile
 from .errors import DomainError
 from .fs import open_under, sha_file
 from .secret_store import SHELL_BINDINGS
@@ -160,10 +160,13 @@ async def doctor(service):
                          probe("runtime", runtime), probe("kasmvnc", vnc), probe("updater", updater), probe("worker", worker))
     try:
         status = await service.neptune.control("status")
-        if not complete_profile(status):
+        capabilities = await backup_profile(service, status)
+        if not capabilities:
             raise DomainError("NEPTUNE_PARTIAL_CONFIGURATION", "Typed profile is incomplete.", 503)
-        await service.neptune.request("resources", "root", limit=1)
-        dependencies["neptune"] = {"status": "PASS", "typed_profile": True, "reader": "READY"}
+        if "reader" in capabilities:
+            await service.neptune.request("resources", "root", limit=1)
+        dependencies["neptune"] = {"status": "PASS", "typed_profile": True, "capabilities": capabilities,
+                                   "reader": "READY" if "reader" in capabilities else "NOT_ENROLLED"}
     except DomainError as error:
         dependencies["neptune"] = {"status": "FAIL", "code": error.code}
     try:

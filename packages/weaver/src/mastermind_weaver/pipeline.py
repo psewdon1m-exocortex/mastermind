@@ -7,11 +7,11 @@ import threading
 import time
 from datetime import date
 
-from ..errors import DomainError
-from ..fs import sha_bytes
+from .errors import DomainError
 from .evidence import diagnostics
 from .graph import Graph, Scope
 from .knowledge import Knowledge
+from .paths import sha_bytes
 from .planning import union, valid_refinement
 
 VERSION = "context-indexing.retrieval.v1"

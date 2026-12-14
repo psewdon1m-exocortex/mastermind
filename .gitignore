@@ -15,3 +15,5 @@ artifacts/
 test-results/
 playwright-report/
 coverage/
+
+/packages/weaver/build/

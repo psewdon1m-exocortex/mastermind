@@ -15,6 +15,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from mastermind_weaver import __version__ as weaver_version
 
 from . import __version__
 from .backup import checked_json
@@ -340,7 +341,7 @@ def create_app():
     @app.get("/healthz", dependencies=[Depends(private)])
     def health():
         return {"ready": worker.ready, "version": __version__, "embeddings_ready": worker.embeddings.session is not None,
-                "model_sha256": worker.embeddings.model_sha, "active": worker.active is not None}
+                "model_sha256": worker.embeddings.model_sha, "weaver_version": weaver_version, "active": worker.active is not None}
 
     @app.post("/embeddings", dependencies=[Depends(private)])
     async def embeddings(request: Request):

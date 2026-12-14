@@ -212,7 +212,7 @@ class BridgeReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "linked"):
             self.package()
 
-    def test_publish_checks_all_assets_then_opens_prerelease_without_latest(self):
+    def test_publish_checks_all_assets_then_opens_stable_release_without_moving_service_latest(self):
         self.package()
         self.assertEqual(self.publish()["status"], "PASS")
         mutations = self.github.mutations
@@ -221,7 +221,7 @@ class BridgeReleaseTests(unittest.TestCase):
         self.assertEqual(sum(row[0] == "upload" for row in mutations), 6)
         self.assertEqual(mutations[-1][0], "PATCH")
         self.assertFalse(self.github.current["draft"])
-        self.assertTrue(self.github.current["prerelease"])
+        self.assertFalse(self.github.current["prerelease"])
         self.assertTrue(all(data["make_latest"] == "false" for method, _, data in mutations if method != "upload"))
         self.assertEqual(self.github.tag_checks, 2)
 

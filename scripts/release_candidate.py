@@ -63,8 +63,9 @@ def validate_results(record, candidate, revision, manifest_digest, components):
             ci.get("status") == "PASS" and ci.get("images") == identities, "Full exact-image CI did not pass")
     steps = ci.get("steps", [])
     names = {step.get("name") for step in steps}
-    require(len(names) == len(steps) and {"repository", "exposure", "catalog", "python-lint", "bridge-check",
-            "bridge-tests", "bridge-build", "linux-tests", "real-worker-sandbox", "real-worker-browser", "secret-history", "secret-source"} <= names,
+    module_checks = {"published-components"} if ci.get("component_inputs") else {"bridge-check", "bridge-tests", "bridge-build"}
+    require(len(names) == len(steps) and {"repository", "exposure", "catalog", "python-lint",
+            "linux-tests", "real-worker-sandbox", "real-worker-browser", "secret-history", "secret-source", *module_checks} <= names,
             "Required CI commands are missing or repeated")
     for step in steps:
         require(type(step.get("exit_code")) is int and step["exit_code"] == 0 and step.get("command"), "CI command failed or was not executed")
@@ -132,6 +133,13 @@ def prepare(candidate, output, central, revision, tag, repository):
     manifest_digest = digest(payload / "mastermind-release.json")
     require(manifest.get("service") == "mastermind" and manifest.get("version") == tag.removeprefix("mastermind-v") and
             manifest.get("mastermind", {}).get("source_sha") == revision, "Manifest identity differs from tag")
+    dependencies = manifest["mastermind"].get("dependencies", {})
+    servitor_version = (ROOT / ".release/servitor.version").read_text("ascii").strip()
+    backup_name = "vendor/servitor-backup/servitor-" + servitor_version + "-linux-amd64.tar.gz"
+    require(dependencies.get("servitor") == dependencies.get("servitor_backup") == servitor_version and
+            manifest.get("files", {}).get(backup_name) ==
+            (ROOT / ".release/servitor-backup.sha256").read_text("ascii").strip(),
+            "Production candidate must include the tested signed Servitor and backup payload")
     components = manifest["mastermind"]["components"]
     require(set(components) == COMPONENTS and all(re.fullmatch(
         r"ghcr\.io/[a-z0-9_.-]+/[a-z0-9_./-]+@sha256:[a-f0-9]{64}", value) for value in components.values()),
@@ -139,6 +147,14 @@ def prepare(candidate, output, central, revision, tag, repository):
     require(manifest.get("compose_bundle") == {
         "url": f"https://github.com/{repository}/releases/download/{tag}/mastermind-compose.tar.gz",
         "sha256": digest(payload / "mastermind-compose.tar.gz")}, "Bundle URL or bytes differ from this immutable release")
+    from component_inputs import read_lock as read_component_pins
+
+    pins = read_component_pins()["components"]
+    ci, _ = referenced(candidate, record["ci"])
+    require(manifest["mastermind"].get("embedded") == pins and ci.get("component_inputs") == pins and
+            manifest["mastermind"].get("bridge_version") == pins["bridge"]["version"] and
+            manifest["mastermind"].get("weaver_version") == pins["weaver"]["version"],
+            "Tested group and release manifest must share the exact published component inputs")
     identities = validate_results(record, candidate, revision, manifest_digest, components)
     security, _ = referenced(candidate, record["supply_chain"])
     for name in COMPONENTS:

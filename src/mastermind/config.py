@@ -30,6 +30,7 @@ class Config:
     max_share_bytes: int = 1024**2
     max_upload_bytes: int = 2 * 1024**3
     max_backup_bytes: int = 8 * 1024**3
+    max_update_bytes: int = 128 * 1024**2
     max_expanded_bytes: int = 32 * 1024**3
     max_archive_entries: int = 100_000
     spool_quota: int = 96 * 1024**3
@@ -39,6 +40,8 @@ class Config:
     credential_directory: Path | None = None
 
     def __post_init__(self):
+        if not 1 <= self.max_update_bytes <= 512 * 1024**2:
+            raise ValueError("Mastermind update ZIP limit is outside the supported staging profile")
         if self.runtime_mode not in ("supervised", "offline"):
             raise ValueError("Unsupported Runtime coordination mode")
         if self.runtime_mode == "offline" and not self.test_mode:
@@ -83,6 +86,7 @@ class Config:
             wyvern_link_file=Path(os.environ.get("MASTERMIND_WYVERN_LINK_FILE", "/run/wyvern-link/link.json")),
             secret_directory=path("MASTERMIND_SECRET_DIRECTORY"),
             bridge_artifacts=Path(os.environ.get("MASTERMIND_BRIDGE_ARTIFACTS", "/app/bridge")),
+            max_update_bytes=int(os.environ.get("MASTERMIND_MAX_UPDATE_BYTES", str(128 * 1024**2))),
             timezone=os.environ.get("MASTERMIND_TIMEZONE", "UTC"),
             credential_directory=path("MASTERMIND_CREDENTIAL_DIRECTORY"),
         )

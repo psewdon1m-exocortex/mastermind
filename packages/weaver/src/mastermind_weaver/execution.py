@@ -8,9 +8,9 @@ import re
 import time
 from pathlib import PurePosixPath
 
-from ..errors import DomainError
-from ..extractors import scrub
-from ..fs import name_key, sha_bytes
+from .errors import DomainError
+from .paths import name_key, sha_bytes
+from .sanitization import scrub
 from .template import render as render_template
 
 

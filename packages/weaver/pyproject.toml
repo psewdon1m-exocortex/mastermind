@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools==84.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mastermind-weaver"
+dynamic = ["version"]
+description = "Scoped Markdown retrieval, graph traversal and note placement"
+requires-python = ">=3.12"
+dependencies = ["markdown-it-py==4.2.0", "PyYAML==6.0.3", "pydantic==2.13.5"]
+
+[tool.setuptools.dynamic]
+version = {attr = "mastermind_weaver.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+mastermind_weaver = ["calibration.json"]

@@ -1,7 +1,7 @@
 """Small deterministic Lookup plan; no inference for interactive Similar."""
 import re
 
-from ..errors import DomainError
+from .errors import DomainError
 
 
 def directions(query, mode='auto'):

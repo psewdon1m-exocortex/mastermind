@@ -3,8 +3,8 @@ import json
 from collections import defaultdict, deque
 from dataclasses import dataclass
 
-from ..errors import DomainError
-from ..fs import sha_bytes
+from .errors import DomainError
+from .paths import sha_bytes
 
 
 def digest(value):

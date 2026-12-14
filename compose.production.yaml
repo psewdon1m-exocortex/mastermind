@@ -53,6 +53,7 @@ services:
     read_only: true
     environment:
       MASTERMIND_HOME: /data
+      MASTERMIND_MAX_UPDATE_BYTES: ${MASTERMIND_MAX_UPDATE_BYTES:-134217728}
       MASTERMIND_PUBLIC_URL: ${MASTERMIND_PUBLIC_URL:?Set the canonical HTTPS origin}
       MASTERMIND_SECRET_BACKEND: kernel
       MASTERMIND_RUNTIME_URL: http://runtime:8091
@@ -85,6 +86,7 @@ services:
     - /etc/exocortex/gryphon/clients/mastermind:/run/gryphon-link:ro
     tmpfs:
     - /tmp:rw,nosuid,nodev,size=64m,mode=1777
+    - /run/mastermind-update:rw,nosuid,nodev,noexec,size=1g,uid=10001,gid=10001,mode=0700
     cap_drop:
     - ALL
     security_opt:

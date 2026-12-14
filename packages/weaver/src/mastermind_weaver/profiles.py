@@ -10,10 +10,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..errors import DomainError
-from ..fs import sha_bytes
+from .errors import DomainError
 from .evidence import packet
 from .graph import Graph, Scope, digest
+from .paths import sha_bytes
 from .pipeline import source_features
 
 

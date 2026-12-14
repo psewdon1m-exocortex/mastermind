@@ -57,7 +57,7 @@ def verify(manifest, envelope, public_key, version=None, *, validate=True):
     if value.get("schema_version") != 1 or value.get("service") != "mastermind" \
             or not VERSION.fullmatch(value.get("version", "")) or version and value["version"] != version \
             or group.get("profile") != "mastermind.components.v1" or group.get("platform") != "linux/amd64" \
-            or group.get("bridge_version") != value["version"] \
+            or not VERSION.fullmatch(group.get("bridge_version", "")) \
             or not re.fullmatch(r"[a-f0-9]{40}", group.get("source_sha", "")) \
             or set(group.get("components", {})) != {"core", "runtime", "worker"} \
             or any(not IMAGE.fullmatch(image) for image in group["components"].values()) \
@@ -67,9 +67,15 @@ def verify(manifest, envelope, public_key, version=None, *, validate=True):
         raise ValueError("Release identity or component profile is invalid")
     if group["components"]["core"] != value.get("image", {}).get("reference", "")+"@"+value.get("image", {}).get("digest", ""):
         raise ValueError("Primary image differs from the component group")
-    for key in ("kernel", "volt", "saturn", "chronos", "neptune", "updater"):
-        if not VERSION.fullmatch(group.get("dependencies", {}).get(key, "")):
-            raise ValueError("The exact tested dependency tuple is missing")
+    dependencies = group.get("dependencies", {})
+    if not isinstance(dependencies, dict):
+        raise TypeError("The exact tested dependency tuple must be an object")
+    required = ("kernel", "volt", "saturn", "chronos", "updater")
+    host = ("servitor", "servitor_backup", "gryphon", "wyvern") if "servitor" in dependencies else ("neptune",)
+    if any(not isinstance(dependencies.get(key), str) or not VERSION.fullmatch(dependencies[key]) for key in (*required, *host)):
+        raise ValueError("The exact tested dependency tuple is missing")
+    if "servitor" in dependencies and len({dependencies["servitor"], dependencies["servitor_backup"], dependencies["updater"]}) != 1:
+        raise ValueError("The Servitor dependency tuple is inconsistent")
     if not VERSION.fullmatch(group.get("obsidian_version", "")) or not VERSION.fullmatch(value.get("minimum_updater_version", "")) \
             or type(value.get("database_schema")) is not int or value["database_schema"] < 1 \
             or type(group.get("minimum_source_schema")) is not int or type(group.get("maximum_source_schema")) is not int \

@@ -3,6 +3,10 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from mastermind.weaver.evidence import packet, selected_diagnostics
+from mastermind.weaver.graph import Graph
+from mastermind.weaver.knowledge import Knowledge
+from mastermind.weaver.planning import directions
 
 from mastermind.audit import Audit
 from mastermind.errors import DomainError
@@ -18,10 +22,6 @@ from mastermind.weaver import (
     Walk,
     Weaver,
 )
-from mastermind.weaver.evidence import packet, selected_diagnostics
-from mastermind.weaver.graph import Graph
-from mastermind.weaver.knowledge import Knowledge
-from mastermind.weaver.planning import directions
 
 
 class Offline:

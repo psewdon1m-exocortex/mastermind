@@ -3,10 +3,10 @@ import threading
 import time
 from pathlib import PurePosixPath
 
-from ..errors import DomainError
-from ..fs import safe_relative
+from .errors import DomainError
 from .evidence import packet, selected_diagnostics
 from .graph import Scope
+from .paths import safe_relative
 from .pipeline import source_features, words
 
 

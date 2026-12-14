@@ -246,21 +246,26 @@ def install(directory):
             raise ValueError("Image architecture differs from the signed profile")
     updater = directory/"vendor/updater"
     if not (updater/"install.sh").is_file() or not (updater/"updater-linux-amd64").is_file():
-        raise ValueError("The signed bundle does not contain its qualified host Updater installer")
+        raise ValueError("The signed bundle does not contain its qualified host Servitor installer")
     # Application updates may retain these verified bootstrap copies as private
     # data. Only this explicit host-install action makes the bundled tool executable.
     os.chmod(updater/"updater-linux-amd64", 0o755)
     run(["sh", str(updater/"install.sh"), "mastermind", str(directory/".env"), str(updater/"updater-linux-amd64")], timeout=180)
+    canonical = "servitor" in manifest["mastermind"]["dependencies"]
+    command = "servitor" if canonical else "updater"
     machine_token = Path("/etc/exocortex/updater-kernel.token")
     if machine_token.is_file() and config.get("KERNEL_URL"):
-        run(["updater", "host", "configure-kernel", "--url", config["KERNEL_URL"], "--token-file", str(machine_token)], timeout=30)
-    for helper in ("neptune", "gryphon"):
-        run(["updater", helper, "install", "--bundle", str(directory/"vendor"/helper)], timeout=600)
-    run(["updater", "gryphon", "link", "--head", "mastermind"], timeout=60)
-    capabilities = json.loads(run(["updater", "wyvern", "capabilities"], capture=True))
+        run([command, "host", "configure-kernel", "--url", config["KERNEL_URL"], "--token-file", str(machine_token)], timeout=30)
+    if canonical:
+        run([command, "backup", "install", "--payload", str(directory / "vendor/servitor-backup")], timeout=600)
+    else:
+        run([command, "neptune", "install", "--bundle", str(directory / "vendor/neptune")], timeout=600)
+    run([command, "gryphon", "install", "--bundle", str(directory / "vendor/gryphon")], timeout=600)
+    run([command, "gryphon", "link", "--head", "mastermind"], timeout=60)
+    capabilities = json.loads(run([command, "wyvern", "capabilities"], capture=True))
     if capabilities.get("schema") != "exocortex.wyvern.updater.v1" or capabilities.get("api_version") != 1:
-        raise ValueError("The host Updater does not support Wyvern v1")
-    run(["updater", "wyvern", "bootstrap", "--head", "mastermind", "--manifest", str(directory/"vendor/wyvern/wyvern-release.json")], timeout=600)
+        raise ValueError("The host Servitor does not support Wyvern v1")
+    run([command, "wyvern", "bootstrap", "--head", "mastermind", "--manifest", str(directory / "vendor/wyvern/wyvern-release.json")], timeout=600)
     for folder in (Path("/run/gryphon"), Path("/etc/exocortex/gryphon/clients/mastermind")):
         folder.mkdir(parents=True, exist_ok=True, mode=0o750)
         os.chown(folder, 0, grp.getgrnam("gryphon-clients").gr_gid if folder.name == "gryphon" else 10001)

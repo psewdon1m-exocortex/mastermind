@@ -1,9 +1,21 @@
 name: Bridge package and release
 on:
   pull_request:
+    paths: &bridge-paths
+      - 'bridge/**'
+      - 'component-lock.json'
+      - 'package*.json'
+      - 'scripts/bridge_release.py'
+      - 'scripts/component_release.py'
+      - 'scripts/known_problems_gate.py'
+      - 'scripts/release_promote.py'
+      - 'scripts/probe_bridge_theming.cjs'
+      - 'scripts/lib/browser.cjs'
+      - '.github/workflows/bridge.yml'
   push:
     branches: [main]
     tags: ['bridge-v*']
+    paths: *bridge-paths
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,8 +46,7 @@ jobs:
           import os, sys
           from pathlib import Path
           sys.path.insert(0, 'scripts')
-          from bridge_release import identity
-          from validate_repository import versions
+          from bridge_release import identity, versions
           version = versions(Path('.'))
           tag = os.environ['BUILD_REF'].removeprefix('refs/tags/') if os.environ['BUILD_REF'].startswith('refs/tags/') else 'bridge-v' + version
           identity(version, os.environ['BUILD_REVISION'], tag)
@@ -83,8 +94,8 @@ jobs:
           result = package(Path('.'), folder, os.environ['BUILD_REVISION'], tag)
           verify(folder, result['revision'], result['tag'])
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
-              output.write('Bridge ' + result['version'] + ': verified standalone preview package.\n\n')
-              output.write('Source: `' + result['revision'] + '`. Only bridge-v tag pushes publish a prerelease.\n')
+              output.write('Bridge ' + result['version'] + ': verified desktop plugin package.\n\n')
+              output.write('Source: `' + result['revision'] + '`. Only bridge-v tag pushes publish a stable Bridge release.\n')
           PY
       - name: Scan only the public package for secrets
         run: |
@@ -105,12 +116,18 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    environment: mastermind-component-release
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Require a tag from the default branch
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12.14'
@@ -125,7 +142,11 @@ jobs:
         run: |
           python scripts/bridge_release.py verify --folder artifacts/bridge-release \
             --revision "$RELEASE_REVISION" --tag "$RELEASE_TAG"
-      - name: Publish or resume the Bridge prerelease without changing Latest
+      - name: Attest the exact verified Bridge artifacts
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: artifacts/bridge-release/*
+      - name: Publish the stable Bridge release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REVISION: ${{ github.sha }}

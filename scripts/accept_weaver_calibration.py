@@ -42,7 +42,7 @@ def accept(directory, target):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--reports', type=Path, default=Path('artifacts/weaver'))
-    parser.add_argument('--target', type=Path, default=Path('src/mastermind/weaver/calibration.json'))
+    parser.add_argument('--target', type=Path, default=Path('packages/weaver/src/mastermind_weaver/calibration.json'))
     args = parser.parse_args()
     accept(args.reports, args.target)
     print('PASS: Weaver placement calibration and frozen test provenance accepted.')

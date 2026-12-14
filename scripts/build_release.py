@@ -9,9 +9,12 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import tarfile
+import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +46,47 @@ def bootstrap(base, public, version):
         "exec(compile(base64.b64decode('"+verifier+"'), '<embedded-release-verifier>', 'exec'))\nPYBOOTSTRAP\n"
 
 
+def pin(name):
+    return (ROOT / ".release" / name).read_text("ascii").strip()
+
+
+SERVITOR_INSTALLER_FILES = {
+    "install.sh", "updater-linux-amd64", "systemd/updater.service", "release-trust/updater.pem",
+    "release-trust/neptune.pem", "release-trust/gryphon.pem", "release-trust/wyvern.pem",
+}
+
+
+def unpack_servitor_installer(source, destination):
+    if digest(source.read_bytes()) != pin("servitor.sha256"):
+        raise ValueError("Servitor installer differs from its exact release pin")
+    seen = set()
+    with tarfile.open(source, mode="r:gz") as archive:
+        for entry in archive:
+            relative = entry.name.removeprefix("updater/")
+            if entry.isdir() and entry.name.rstrip("/") in {"updater", "updater/systemd", "updater/release-trust"}:
+                continue
+            if not entry.isfile() or relative not in SERVITOR_INSTALLER_FILES or not entry.name.startswith("updater/") \
+                    or relative in seen:
+                raise ValueError("Unexpected Servitor installer content")
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(archive.extractfile(entry).read())
+            seen.add(relative)
+    if seen != SERVITOR_INSTALLER_FILES:
+        raise ValueError("Incomplete Servitor installer archive")
+    (destination / "updater-linux-amd64").chmod(0o755)
+
+
 def build(args):
+    if args.servitor_installer is None:
+        return assemble(args, args.updater_bundle, canonical=False)
+    with tempfile.TemporaryDirectory(prefix="mastermind-servitor-") as temporary:
+        installer = Path(temporary)
+        unpack_servitor_installer(args.servitor_installer, installer)
+        return assemble(args, installer, canonical=True)
+
+
+def assemble(args, updater_bundle, *, canonical):
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
     public = args.public_key.read_bytes()
@@ -56,7 +99,7 @@ def build(args):
     dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT, text=True)
     if actual != args.source_sha or dirty:
         raise ValueError("Release assembly requires the exact clean source commit")
-    version = json.loads((ROOT/"bridge/manifest.json").read_text())["version"]
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]["version"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Invalid release version")
     components = json.loads(args.components.read_text())
@@ -74,33 +117,49 @@ def build(args):
                 files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     if (ROOT/"README.md").exists():
         files["README.md"] = (ROOT/"README.md").read_bytes()
-    for path in args.updater_bundle.rglob("*"):
+    for path in updater_bundle.rglob("*"):
         if path.is_symlink():
             raise ValueError("Updater bundle must contain ordinary files")
         if path.is_file():
-            name = "vendor/updater/"+path.relative_to(args.updater_bundle).as_posix()
+            name = "vendor/updater/"+path.relative_to(updater_bundle).as_posix()
             body = path.read_bytes()
             if name.endswith((".sh", ".service")) and b"\r" in body:
                 raise ValueError("Qualified Linux installer inputs must already use LF: "+name)
             files[name] = body
-    required_vendor = {"vendor/updater/"+name for name in ("install.sh", "updater-linux-amd64", "systemd/updater.service",
-                      "release-trust/updater.pem", "release-trust/neptune.pem", "release-trust/gryphon.pem", "release-trust/wyvern.pem")}
+    required_vendor = {"vendor/updater/" + name for name in SERVITOR_INSTALLER_FILES}
     if not required_vendor.issubset(files):
         raise ValueError("The qualified signed Updater installer/trust bundle is incomplete")
-    capabilities = json.loads(subprocess.check_output([str(args.updater_bundle/"updater-linux-amd64"), "wyvern", "capabilities"]))
+    capabilities = json.loads(subprocess.check_output([str(updater_bundle/"updater-linux-amd64"), "wyvern", "capabilities"]))
     if capabilities != {"schema": "exocortex.wyvern.updater.v1", "api_version": 1}:
         raise ValueError("Qualified Updater must implement Wyvern v1")
-    host_capabilities = json.loads(subprocess.check_output([str(args.updater_bundle/"updater-linux-amd64"), "host", "capabilities"]))
+    host_capabilities = json.loads(subprocess.check_output([str(updater_bundle/"updater-linux-amd64"), "host", "capabilities"]))
     if host_capabilities.get("schema") != "exocortex.updater.host-dependencies.v1" or host_capabilities.get("api_version") != 1:
         raise ValueError("Qualified Updater must implement host dependencies v1")
-    updater_version = subprocess.check_output([str(args.updater_bundle/"updater-linux-amd64"), "version"], text=True).strip()
-    pinned_updater_version = (ROOT/".release/updater.version").read_text().strip()
+    updater_version = subprocess.check_output([str(updater_bundle/"updater-linux-amd64"), "version"], text=True).strip()
+    pinned_updater_version = pin("servitor.version" if canonical else "updater.version")
     if not re.fullmatch(r"\d+\.\d+\.\d+", updater_version) or updater_version != pinned_updater_version:
         raise ValueError("Qualified Updater must match the pinned stable release version")
+    if canonical:
+        if host_capabilities.get("signed_servitor_backup_payload") is not True:
+            raise ValueError("This Servitor installer cannot verify the signed backup payload")
+        backup_directory = args.host_helper_bundles / "servitor-backup"
+        backup_manifest = "servitor-release-linux-amd64.json"
+        worker_asset = "servitor-" + updater_version + "-linux-amd64.tar.gz"
+        for name in (backup_manifest, backup_manifest + ".sig.json", worker_asset):
+            files["vendor/servitor-backup/" + name] = (backup_directory / name).read_bytes()
+        if digest(files["vendor/servitor-backup/" + worker_asset]) != pin("servitor-backup.sha256"):
+            raise ValueError("Servitor Backup payload differs from its exact release pin")
+        backup = json.loads(subprocess.check_output([
+            str(updater_bundle / "updater-linux-amd64"), "verify-release", str(backup_directory), "--platform", "linux-amd64",
+        ], env={**os.environ, "EXOCORTEX_RELEASE_TRUST_DIR": str(updater_bundle / "release-trust")}))
+        if backup.get("version") != updater_version or backup.get("sha256") != pin("servitor-backup.sha256"):
+            raise ValueError("Signed Servitor Backup identity differs from the installer version")
+        if digest((args.wyvern_bundle / "wyvern-release.json").read_bytes()) != pin("wyvern.sha256"):
+            raise ValueError("Wyvern manifest differs from its exact release pin")
     import sys
     sys.path.insert(0, str(ROOT/"packaging"))
     from release_verify import verify
-    wyvern = verify(args.wyvern_bundle/"wyvern-release.json", args.wyvern_bundle/"wyvern-release.json.sig.json", args.updater_bundle/"release-trust/wyvern.pem", validate=False)
+    wyvern = verify(args.wyvern_bundle/"wyvern-release.json", args.wyvern_bundle/"wyvern-release.json.sig.json", updater_bundle/"release-trust/wyvern.pem", validate=False)
     if wyvern.get("schema") != "exocortex.wyvern.release.v1" or wyvern.get("product") != "wyvern" or wyvern.get("api_version") != 1 \
             or wyvern.get("config_schema") != "exocortex.wyvern.config.v1" \
             or not re.fullmatch(r"ghcr\.io/[a-z0-9_.-]+/[a-z0-9_.-]+@sha256:[a-f0-9]{64}", wyvern.get("image", "")) \
@@ -108,11 +167,13 @@ def build(args):
         raise ValueError("A signed Wyvern v1 release is required")
     for name in ("wyvern-release.json", "wyvern-release.json.sig.json"):
         files["vendor/wyvern/"+name] = (args.wyvern_bundle/name).read_bytes()
-    for helper in ("neptune", "gryphon"):
+    if canonical and (wyvern.get("version") != pin("wyvern.version") or wyvern.get("source_sha") != pin("wyvern.source-sha")):
+        raise ValueError("Wyvern manifest version or source differs from its release pin")
+    for helper in (("gryphon",) if canonical else ("neptune", "gryphon")):
         helper_dir = args.host_helper_bundles / helper
         manifest_name = helper + "-linux-release-linux-x64.json"
         signed = verify(helper_dir/manifest_name, helper_dir/(manifest_name + ".sig.json"),
-                        args.updater_bundle/"release-trust"/(helper + ".pem"), validate=False)
+                        updater_bundle/"release-trust"/(helper + ".pem"), validate=False)
         helper_version = (ROOT/".release"/(helper + ".version")).read_text().strip()
         pinned_sha = (ROOT/".release"/(helper + ".sha256")).read_text().strip()
         if signed.get("schema") != "exocortex." + helper + ".release.v1" or signed.get("product") != helper + "-linux" \
@@ -143,18 +204,36 @@ def build(args):
             archive.addfile(info, io.BytesIO(body))
     image, image_digest = components["core"].rsplit("@", 1)
     model = json.loads((ROOT/"embedding-model.lock.json").read_text())
+    embedded = {}
+    bridge_version = json.loads((ROOT / "bridge/manifest.json").read_text("utf-8"))["version"]
+    if canonical:
+        from component_inputs import read_lock
+        embedded = read_lock()["components"]
+        bridge_version = embedded["bridge"]["version"]
+    dependencies = {name: pin(name + ".version") for name in ("kernel", "volt", "saturn", "gryphon")}
+    dependencies.update(chronos="0.2.7", updater=updater_version, wyvern=wyvern["version"])
+    if canonical:
+        host_services = json.loads((ROOT / ".release/host-services.json").read_text("utf-8"))
+        dependencies.update({name: entry["version"] for name, entry in host_services["services"].items()})
+        dependencies.update(servitor=updater_version, servitor_backup=updater_version)
+    else:
+        dependencies["neptune"] = pin("neptune.version")
     manifest = {"schema_version": 1, "service": "mastermind", "version": version,
         "image": {"reference": image, "digest": image_digest},
         "compose_bundle": {"url": base+"/"+bundle.name, "sha256": digest(bundle.read_bytes())},
         "database_schema": 2, "minimum_updater_version": updater_version,
         "mastermind": {"profile": "mastermind.components.v1", "source_sha": args.source_sha, "platform": "linux/amd64",
-            "components": components, "bridge_version": version, "obsidian_version": "1.13.7",
+            "components": components, "bridge_version": bridge_version, "obsidian_version": "1.13.7",
             "model_sha256": model["files"]["model.onnx"]["sha256"], "minimum_source_schema": 1, "maximum_source_schema": 2, "saved_copy_protocol": 2,
             "curator_model_sha256": json.loads((ROOT/"curator-model.lock.json").read_text())["model"]["sha256"],
-            "dependencies": {"kernel": (ROOT/".release/kernel.version").read_text().strip(), "volt": (ROOT/".release/volt.version").read_text().strip(), "saturn": (ROOT/".release/saturn.version").read_text().strip(), "chronos": "0.2.7", "neptune": (ROOT/".release/neptune.version").read_text().strip(), "gryphon": (ROOT/".release/gryphon.version").read_text().strip(), "updater": updater_version, "wyvern": wyvern["version"]},
+            "dependencies": dependencies,
             "health_profile": "mastermind.functional.v1"},
         "files": {name: digest(body) for name, body in sorted(files.items())},
         "qualification": {"published": False, "producer_patch_lock": ".docs/compatibility.json"}}
+    if embedded:
+        manifest["mastermind"]["host_services"] = host_services["services"]
+        manifest["mastermind"]["embedded"] = embedded
+        manifest["mastermind"]["weaver_version"] = embedded["weaver"]["version"]
     path = output/"mastermind-release.json"
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+"\n", newline="\n")
     (output/"bootstrap.sh").write_text(bootstrap(base, public, version), newline="\n")
@@ -168,8 +247,11 @@ def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("build")
-    for name in ("output", "components", "public-key", "updater-bundle", "wyvern-bundle"):
+    for name in ("output", "components", "public-key", "wyvern-bundle"):
         command.add_argument("--"+name, type=Path, required=True)
+    host = command.add_mutually_exclusive_group(required=True)
+    host.add_argument("--servitor-installer", type=Path)
+    host.add_argument("--updater-bundle", type=Path, help="Legacy enrollment fixture only")
     command.add_argument("--host-helper-bundles", type=Path, required=True)
     command.add_argument("--repository", required=True)
     command.add_argument("--source-sha", required=True)

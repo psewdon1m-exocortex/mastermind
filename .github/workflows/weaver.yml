@@ -1,0 +1,109 @@
+name: Weaver package and release
+on:
+  pull_request:
+    paths: &weaver-paths
+      - 'packages/weaver/**'
+      - 'src/mastermind/weaver/**'
+      - 'src/mastermind/context_indexing/**'
+      - 'src/mastermind/semantic.py'
+      - 'tests/test_weaver*.py'
+      - 'tests/test_related_notes.py'
+      - 'tests/test_context_indexing.py'
+      - 'requirements.lock'
+      - 'scripts/weaver_release.py'
+      - 'scripts/component_release.py'
+      - 'scripts/known_problems_gate.py'
+      - 'scripts/release_promote.py'
+      - '.github/workflows/weaver.yml'
+  push:
+    branches: [main]
+    tags: ['weaver-v*']
+    paths: *weaver-paths
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: weaver-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12.14'
+      - name: Verify and build the exact Weaver wheel
+        run: |
+          version="$(PYTHONPATH=scripts python -c 'from weaver_release import current_version; print(current_version())')"
+          tag="weaver-v$version"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF" = "refs/tags/$tag"; fi
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          python -m pip wheel --no-deps --wheel-dir .local/weaver-wheel ./packages/weaver
+          python scripts/weaver_release.py package --folder artifacts/weaver-release \
+            --wheel ".local/weaver-wheel/mastermind_weaver-$version-py3-none-any.whl" \
+            --revision "$GITHUB_SHA" --tag "$tag"
+          git diff --exit-code HEAD
+          test -z "$(git ls-files --others --exclude-standard)"
+      - name: Test the installed wheel and its Mastermind host contract
+        run: |
+          python -m pip install -r requirements.lock
+          python -m pip install --no-deps artifacts/weaver-release/*.whl
+          python -I -c 'from mastermind_weaver import Lookup, Scope; assert Lookup("Note", Scope("owner")).query == "Note"'
+          python -m pytest -q -o pythonpath=src \
+            tests/test_weaver.py tests/test_weaver_chunks.py tests/test_weaver_evidence.py \
+            tests/test_related_notes.py tests/test_context_indexing.py
+      - name: Scan the exact public release files
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --mount "type=bind,source=$PWD/artifacts/weaver-release,target=/release,readonly" \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            dir /release --max-archive-depth 1 --redact --no-banner
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: weaver-${{ github.sha }}
+          path: artifacts/weaver-release/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/weaver-v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: mastermind-component-release
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a tag from the default branch
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12.14'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: weaver-${{ github.sha }}
+          path: artifacts/weaver-release/
+      - name: Verify the tested wheel and release metadata
+        run: |
+          python scripts/weaver_release.py verify --folder artifacts/weaver-release \
+            --revision "$GITHUB_SHA" --tag "$GITHUB_REF_NAME"
+      - name: Attest the exact verified Weaver release artifacts
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: artifacts/weaver-release/*
+      - name: Publish the stable Weaver release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/weaver_release.py publish --folder artifacts/weaver-release \
+            --revision "$GITHUB_SHA" --tag "$GITHUB_REF_NAME"

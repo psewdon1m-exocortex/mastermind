@@ -70,7 +70,9 @@ services:
       - core-data:/data
       - vault-data:/data/vault
       - ./.local/secrets/core:/run/mastermind:ro
-    tmpfs: ["/tmp:rw,nosuid,nodev,size=64m,mode=1777"]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m,mode=1777
+      - /run/mastermind-update:rw,nosuid,nodev,noexec,size=1g,uid=10001,gid=10001,mode=0700
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 2g

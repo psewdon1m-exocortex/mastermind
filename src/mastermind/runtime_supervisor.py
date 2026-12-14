@@ -19,7 +19,7 @@ import uvicorn
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .bridge_artifacts import install_bridge_files
+from .bridge_artifacts import bridge_version, install_bridge_files
 from .errors import DomainError
 from .fs import atomic_json, resolve
 from .secret_store import SecretStore
@@ -130,7 +130,7 @@ class Supervisor:
         ], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def wait_bridge(self, timeout=45):
-        expected_version = json.loads((self.artifacts / "manifest.json").read_text("utf-8"))["version"]
+        expected_version = bridge_version(self.artifacts)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if not self.running():

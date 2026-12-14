@@ -234,7 +234,7 @@ python scripts/qualify_weaver.py --facade --output artifacts/weaver-20261006/aft
 python scripts/accept_weaver_tasks.py --before artifacts/weaver-20261006/before.json --after artifacts/weaver-20261006/after.json --output artifacts/weaver-20261006/acceptance.json
 python scripts/qualify_weaver_workorders.py --output artifacts/weaver-20261006/workorders.json
 python scripts/qualify_related_quality.py --local-root . --corpus tests/fixtures/related_demo50.json --check-demo50 --output artifacts/weaver-20261006/demo50.json
-python scripts/qualify_context_indexing.py --local-root . --corpus tests/fixtures/context_indexing/corpus_v3.py --phase test --calibration src/mastermind/weaver/calibration.json --output artifacts/weaver-20261006/placement.json
+python scripts/qualify_context_indexing.py --local-root . --corpus tests/fixtures/context_indexing/corpus_v3.py --phase test --calibration packages/weaver/src/mastermind_weaver/calibration.json --output artifacts/weaver-20261006/placement.json
 python scripts/integration/probe_weaver_http.py --output artifacts/weaver-20261006/http.json
 ```
 

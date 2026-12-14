@@ -1,8 +1,6 @@
 # Central contract alignment
 
-Review date: **2026-10-06**. This is a source/documentation review, not a new deployed
-stack, provider, browser or signed-release qualification. The documentation follows
-the current workspace `.docs`, including its uncommitted approved decisions.
+Reviewed on **2026-12-14** against General and the Mastermind integration branch. Source and local fixtures cover parts of the current contract. The exact signed host and native qualification remains open.
 
 ## Corrections applied to the guides
 
@@ -18,23 +16,15 @@ the current workspace `.docs`, including its uncommitted approved decisions.
 
 ## Remaining implementation and qualification gaps
 
-These findings are not alternate supported contracts. This documentation task does
-not change application behavior or close the associated release checks.
-
 | Finding | Central requirement | Inspected evidence and consequence |
 | --- | --- | --- |
-| Update staging uses the service filesystem | Part 03 §13.2 and Part 05 §34 require bounded memory or verified tmpfs for update bytes, no durable retained archive, and an agreed effective size ceiling | `src/mastermind/updates.py` constructs snapshots/ZIPs under `config.home/recovery/updates` and uses the ordinary backup spool reservation. It cleans new-protocol material but does not establish the required tmpfs-only boundary or a separate 128 MiB default end-to-end update ceiling. Cleanup alone is not conformance. |
-| Selective enrollment requires full consumer qualification | The 2026-10-05 decision and Parts 03/09/10 allow archive-only, mirror-only and paired profiles | `web/backup-policy.js` recognizes an unavailable archive and combines controls for paired profiles. `backup_policy.py` still serializes an archive-shaped intent. Require actual enrollment, scheduling, mirror-reader denial/availability and backup/restore tests for all profiles before claiming end-to-end support. |
-| Published producer tuple still needs consumer qualification | Parts 05/09/13 require signed compatible producer artifacts and host dependency verification | `.docs/compatibility.json` records immutable Updater 0.6.13, Neptune 0.1.13, Saturn 0.2.8 and Chronos 0.2.7 sources, while `.release` pins the current Kernel, Volt and Saturn artifact SHA-256 values. It remains `published: false` until the exact tuple passes the Mastermind host/native suite. Historical patches are not release evidence. |
-| New central decisions are not represented by the pinned baseline | Parts 00/12 require immutable effective policy and exact-candidate evidence | The local central checkout has working-tree changes. `policy-lock.json` retains `publication_ready: false`; resolving the referenced catalog must not open signing. |
+| Group update staging and rollback need exact-host verification | Part 03 §13.2 and Part 05 §34 require volatile update bytes and an effective ceiling | Core verifies its dedicated tmpfs before staging a ZIP, defaults to a 128 MiB update ceiling, and retains the durable job record. Verify the effective systemd, Compose and Nginx paths on the signed candidate. |
+| Selective enrollment requires full consumer qualification | The 2026-10-05 decision and Parts 03/09/10 allow archive-only, mirror-only and paired profiles | Mastermind checks the enrolled scope and preserves archive availability in recovery intent. The browser edits only available pipelines. Local contract tests cover the three profiles. Qualify enrollment, schedules, archive denial and reader availability against the signed worker and Saturn. |
+| Published producer tuple still needs consumer qualification | Parts 05/09/13 require signed compatible producer artifacts and host dependency verification | `.docs/compatibility.json` records immutable Updater 0.6.13, Neptune 0.1.13, Saturn 0.2.8 and Chronos 0.2.7 sources, while `.release` pins the current Kernel, Volt and Saturn artifact SHA-256 values. It remains `published: false` until the exact tuple passes the Mastermind host/native suite. The current service identities are tracked in `.release/host-services.json`. Historical fixture patches do not qualify the pinned published inputs. |
+| New central decisions are not represented by the pinned baseline | Parts 00/12 require immutable effective policy and exact-candidate evidence | The catalog is pinned to General `01da45d`. `policy-lock.json` keeps publication pending full signed-host and image qualification. |
 | Complete current deployment acceptance is unverified | Parts 04/06 require real health, native Runtime, recovery and relevant integration checks | Historical Linux/native/live-provider passes belong to their recorded sources. Weaver's 2026-10-02 record left its stack/Linux gates open; later UI fixtures do not close them. |
 
-Before implementing an affected migration, use Part 00's divergence procedure:
-record the exact rule, implementation, impact, implementation/compatibility options,
-selected path and acceptance/rollback evidence. The user's documentation alignment
-request authorizes correcting descriptions and removing policy duplication, not a
-silent update-storage or enrollment migration. Independent documentation cleanup
-and policy-reference verification can proceed without that runtime decision.
+Record the exact applied rule, compatibility path and actual rollback evidence under the Part 00 divergence procedure. The current migration retains the existing registration, aliases and legacy signed manifests.
 
 ## Scope of this review
 

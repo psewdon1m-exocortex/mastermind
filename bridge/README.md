@@ -2,10 +2,10 @@
 
 Mastermind Bridge adds Mastermind `@` references to Obsidian and connects the
 managed Obsidian runtime to Core. Its source lives in this repository's `bridge/`
-directory. Standalone downloads use a separate **prerelease** channel; they do
-not install or update the Mastermind service.
+directory. Bridge versions and stable `bridge-v*` releases are independent of
+Mastermind service releases.
 
-## Install a standalone preview
+## Install in desktop Obsidian
 
 1. Download `mastermind-bridge-<version>.zip` from a `bridge-v<version>` release.
    GitHub's automatic **Source code** archives are source checkouts, not plugin packages.
@@ -35,14 +35,13 @@ generic release packages never contain anyone's notes, credentials or history.
 - Chronos/Saturn nodes remain available to the reference integration. Live
   external cards require the managed service connection. Standalone remote
   enrollment and synchronization back to Mastermind are not implemented.
-- Managed installations use the Bridge bundled with their matching Core release.
-  Do not use these standalone downloads to update a managed runtime independently.
+- Managed installations use the exact Bridge package recorded in their Mastermind release.
 
 See [Bridge architecture and behavior](../.docs/mastermind-bridge.md) for details.
 Theme authors can use the documented [Bridge theme API](../.docs/mastermind-bridge.md#bridge-theme-api)
 to customize cards and panes through CSS snippets while preserving native Obsidian controls.
 Community Plugins directory submission and licensing decisions are separate from
-this initial download workflow. These prereleases are for manual installation.
+this download workflow. Desktop users can install these packages manually.
 
 ## Build and release
 
@@ -59,7 +58,7 @@ python scripts/bridge_release.py package --folder artifacts/bridge-preview --rev
 
 Use an empty output directory. For release evidence, use a clean checkout of the
 named commit; packaging a working tree locally is only a preview of those bytes.
-The packager checks the shared service/Bridge versions, build hashes and archive
+The packager checks the Bridge package version, build hashes and archive
 contents, then writes deterministic files and source metadata. It never publishes.
 
 The [Bridge workflow](../.github/workflows/bridge.yml) runs on pull requests, `main`
@@ -67,7 +66,7 @@ pushes and manual dispatch. Each run retains a downloadable package artifact for
 30 days. These ordinary runs have read-only repository permissions.
 
 After merging and checking the intended source commit on `main`, create and push
-an immutable `bridge-v<manifest-version>` tag (for example `bridge-v0.1.0`). The
+an immutable `bridge-v<manifest-version>` tag using the version in `bridge/manifest.json`. The
 same workflow builds and scans the package, then a separate job publishes the
 verified bytes using its short-lived `GITHUB_TOKEN`. No new personal token,
 signing secret or self-hosted runner is required. Repository Actions policy must
@@ -75,7 +74,7 @@ allow that tag job `contents: write`; restrict creation/deletion of `bridge-v*`
 tags to release maintainers through repository rulesets.
 
 Publication starts as a draft, checks GitHub's uploaded SHA-256 digests and only
-then opens a prerelease with `make_latest=false`. Failed uploads leave a draft;
+then opens a stable component release with `make_latest=false`. Failed uploads leave a draft;
 rerun the failed workflow to finish uploading missing files. A retry refuses
 changed or unexpected files and never overwrites an already published release.
 If bytes must change, update the shared service/Bridge version and use a new tag.
@@ -87,8 +86,7 @@ Published assets are exactly:
 - `bridge-release.json` recording source, version, compatibility and file hashes;
 - `SHA256SUMS` covering all five other assets.
 
-The JSON metadata and checksums describe content integrity; they are not a
-cryptographic signature or whole-service qualification. No claim of a desktop
-UI test is added by this packaging workflow. Core/Runtime/Worker publication
+GitHub artifact attestations bind the verified package to the Bridge workflow and
+source tag. Mastermind verifies the package identity when taking a new pin. Core/Runtime/Worker publication
 continues through the protected `mastermind-v*` release pipeline described in
 [releases and updates](../.docs/releases.md).

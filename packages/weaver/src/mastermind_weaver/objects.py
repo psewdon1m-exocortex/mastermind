@@ -5,11 +5,11 @@ from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 
-from ..errors import DomainError
-from ..fs import resolve, sha_bytes
-from ..references import WIKI, masked
+from .errors import DomainError
 from .evidence import packet
 from .graph import Graph
+from .paths import resolve, sha_bytes
+from .references import WIKI, masked
 
 
 def attachments(vault, source, scope):
