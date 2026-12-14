@@ -163,9 +163,9 @@ def install(stage, manifests, prepared, saturn_release=None):
     cert, private, credentials = launch_producers(manifests, stage, recovery_material=saturn_release is not None)
     saturn, saturn_address, authority = None, "", cert
     if saturn_release:
-        from hosted_saturn_fixture import ADDRESS, launch_saturn
+        from hosted_saturn_fixture import launch_saturn
         saturn = launch_saturn(stage / "saturn", saturn_release, cert, credentials)
-        saturn_address = ADDRESS
+        saturn_address = saturn[2]
         authority = stage / "producers-and-saturn.crt"
         authority.write_bytes(cert.read_bytes() + saturn[0].read_bytes())
     fixture = "/opt/mastermind-qualification-producers"
@@ -255,8 +255,8 @@ def main():
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("The hosted bootstrap probe requires a disposable GitHub-hosted runner")
-    if args.profiles and not args.install:
-        parser.error("Backup profiles require the installed signed host fixture")
+    if args.profiles and not (args.install or args.producers_only):
+        parser.error("Select either signed installation or isolated producer diagnostics")
     root = Path.cwd()
     if run("git", "rev-parse", "HEAD").strip() != args.revision:
         parser.error("The test source differs from the requested revision")
@@ -275,13 +275,20 @@ def main():
         saturn_release = stage_saturn(root, args.stage / "saturn")
     os.environ.pop("GH_TOKEN", None)
     if args.producers_only:
-        from hosted_install_producers import launch_producers
+        from hosted_install_producers import checked, launch_producers
         # The clean GitHub runner owns this unused, private Compose subnet.
         run("docker", "network", "create", "--subnet", "172.31.0.0/24", NETWORK)
-        launch_producers(manifests, args.stage)
+        cert, _, credentials = launch_producers(manifests, args.stage)
         receipt = {"schema": "mastermind.hosted-producers.v1", "status": "PASS", "revision": args.revision,
                    "producers": {role: {"version": release, "image": image}
                                  for role, (release, image) in manifests.items()}}
+        if saturn_release:
+            from hosted_saturn_fixture import launch_saturn, saturn_owner
+            saturn = launch_saturn(args.stage / "saturn", saturn_release, cert, credentials)
+            with saturn_owner(saturn) as owner:
+                checked(owner.get("/health/ready"), 200)
+                checked(owner.get("/api/v1/backup-services"), 200)
+            receipt["saturn"] = saturn_release
         (args.output / "producers.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(receipt), flush=True)
         return

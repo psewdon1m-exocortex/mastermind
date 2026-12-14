@@ -1,10 +1,12 @@
 """Run the released Saturn stack with the official disposable SFTP fixture."""
 import hashlib
+import ipaddress
 import json
 import secrets
 import shutil
 import ssl
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -13,7 +15,6 @@ from hosted_signed_bootstrap import HOST, NETWORK, run
 
 PROJECT = "mastermind-qualification-saturn"
 DOMAIN = domain("saturn")
-ADDRESS = "172.31.0.5"
 SFTP = "atmoz/sftp:alpine@sha256:81fa92512bf8ead4849f33c1c153907b86d32d77704d1c62a9c70b4316ae9e50"
 
 
@@ -87,12 +88,17 @@ def launch_saturn_gateway(folder):
         "proxy_set_header X-Forwarded-For $remote_addr; } } }\n",
         encoding="ascii",
     )
-    run("docker", "run", "-d", "--name", PROJECT + "-tls", "--network", NETWORK, "--ip", ADDRESS,
+    name = PROJECT + "-tls"
+    run("docker", "run", "-d", "--name", name, "--network", NETWORK,
         "--network-alias", DOMAIN, "-p", "127.0.0.1:18782:443",
         *(arg for path in (cert, key, proxy) for arg in
           ("--mount", f"type=bind,source={path},target=/fixture/{path.name},readonly")),
         "--entrypoint", "nginx", PROXY_IMAGE, "-g", "daemon off;", "-c", "/fixture/nginx.conf", timeout=240)
-    return cert
+    template = '{{(index .NetworkSettings.Networks "' + NETWORK + '").IPAddress}}'
+    address = run("docker", "inspect", "--format", template, name).strip()
+    if ipaddress.ip_address(address) not in ipaddress.ip_network("172.31.0.0/24"):
+        raise ValueError("Saturn TLS gateway is outside the isolated qualification network")
+    return cert, address
 
 
 def configure_saturn_register(producer_ca, credentials, token):
@@ -121,7 +127,7 @@ def configure_saturn_register(producer_ca, credentials, token):
 def launch_saturn(folder, release, producer_ca, credentials):
     isolated, private, sftp, fingerprint = prepare_fixture(folder)
     archive_endpoint = launch_sftp(folder, sftp)
-    cert = launch_saturn_gateway(folder)
+    cert, address = launch_saturn_gateway(folder)
     token = secrets.token_urlsafe(32)
     configure_saturn_register(producer_ca, credentials, token)
     values = dict(line.split("=", 1) for line in (folder / ".env.production.example").read_text().splitlines()
@@ -133,7 +139,7 @@ def launch_saturn(folder, release, producer_ca, credentials):
         "STORAGE_HOST_FINGERPRINT": fingerprint, "VAULT_RELEASE_VERSION": release["version"],
         "VAULT_APP_IMAGE": release["api_image"], "VAULT_WEB_IMAGE": release["web_image"],
         "VAULT_SECRET_ROOT": str(private), "VAULT_RUNTIME_ENV_FILE": str(folder / "runtime.env"),
-        "SATURN_API_BIND_PORT": "18783", "SATURN_WEB_BIND_PORT": "18784", "API_TRUSTED_PROXIES": ADDRESS,
+        "SATURN_API_BIND_PORT": "18783", "SATURN_WEB_BIND_PORT": "18784", "API_TRUSTED_PROXIES": address,
         "UPDATER_SOCKET_DIR": str(isolated / "updater"), "UPDATER_SOCKET_GID": "1000",
         "UPDATER_CONTROL_TOKEN": fresh(), "NEPTUNE_SOCKET_DIR": str(isolated / "backup"),
         "NEPTUNE_SOCKET_GID": "1000", "GRYPHON_SOCKET_DIR": str(isolated / "gryphon"), "GRYPHON_CLIENTS_GID": "1000",
@@ -157,12 +163,12 @@ def launch_saturn(folder, release, producer_ca, credentials):
     except subprocess.CalledProcessError:
         print(run(*command, "ps", "-a"), flush=True)
         raise
-    return cert, Path(private) / "owner_access_key"
+    return cert, Path(private) / "owner_access_key", address
 
 
-def exercise_profiles(saturn, output, installed):
-    cert, access = saturn
-    receipts = []
+@contextmanager
+def saturn_owner(saturn):
+    cert, access, _ = saturn
     with httpx.Client(base_url="https://127.0.0.1:18782", verify=ssl.create_default_context(cafile=str(cert)),
                       headers={"Host": DOMAIN, "Origin": "https://" + DOMAIN}, trust_env=False, timeout=15) as owner:
         checked(owner.post("/api/v1/auth/login", json={"accessKey": access.read_text().strip()}), 200, 201)
@@ -170,6 +176,12 @@ def exercise_profiles(saturn, output, installed):
         if not csrf:
             raise ValueError("Saturn did not grant a scoped operator session")
         owner.headers["X-Vault-CSRF"] = csrf
+        yield owner
+
+
+def exercise_profiles(saturn, output, installed):
+    receipts = []
+    with saturn_owner(saturn) as owner:
         for profile, scopes in (("archive-only", ["archive"]), ("mirror-reader", ["mirror", "reader"]),
                                 ("paired", ["archive", "mirror", "reader"])):
             payload = {"namespaceSlug": "mastermind", "deploymentId": profile + "-" + secrets.token_hex(5),

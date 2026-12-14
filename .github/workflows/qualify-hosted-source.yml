@@ -148,9 +148,12 @@ jobs:
             git show "$GITHUB_SHA:scripts/integration/$script.py" > "$RUNNER_TEMP/$script.py"
           done
           options=()
-          if [[ "$SIGNED_INSTALL" == true || "$SIGNED_PROFILES" == true ]]; then options+=(--install); fi
+          if [[ "$PRODUCER_PROBE" == true ]]; then
+            options+=(--producers-only)
+          elif [[ "$SIGNED_INSTALL" == true || "$SIGNED_PROFILES" == true ]]; then
+            options+=(--install)
+          fi
           if [[ "$SIGNED_PROFILES" == true ]]; then options+=(--profiles); fi
-          if [[ "$PRODUCER_PROBE" == true ]]; then options+=(--producers-only); fi
           python "$RUNNER_TEMP/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
             --stage "$RUNNER_TEMP/mastermind-signed-bootstrap" --output artifacts/hosted-bootstrap "${options[@]}"
       - name: Run the bounded native regression on the tested images
