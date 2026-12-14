@@ -27,6 +27,10 @@ on:
         description: Diagnose only the isolated Kernel, Volt and Chronos fixture
         type: boolean
         default: false
+      native_regression:
+        description: Exercise the bounded native Runtime and 350 MiB export with the tested images
+        type: boolean
+        default: false
 permissions:
   contents: read
   attestations: read
@@ -89,6 +93,7 @@ jobs:
           python scripts/qualify_vault_archive.py
           python scripts/qualify_public_shared.py
       - name: Scan the three images that just passed CI
+        id: scan
         if: inputs.producer_probe != true
         env:
           SOURCE_REVISION: ${{ inputs.revision }}
@@ -148,6 +153,15 @@ jobs:
           if [[ "$PRODUCER_PROBE" == true ]]; then options+=(--producers-only); fi
           python "$RUNNER_TEMP/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
             --stage "$RUNNER_TEMP/mastermind-signed-bootstrap" --output artifacts/hosted-bootstrap "${options[@]}"
+      - name: Run the bounded native regression on the tested images
+        if: ${{ !cancelled() && inputs.native_regression && steps.scan.outcome == 'success' }}
+        env:
+          SOURCE_REVISION: ${{ inputs.revision }}
+        run: |
+          for script in hosted_signed_bootstrap hosted_native_regression; do
+            git show "$GITHUB_SHA:scripts/integration/$script.py" > "$RUNNER_TEMP/$script.py"
+          done
+          python "$RUNNER_TEMP/hosted_native_regression.py" "$SOURCE_REVISION"
       - name: Retain candidate verification evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -161,5 +175,6 @@ jobs:
             artifacts/supply-chain/
             artifacts/hosted-host/
             artifacts/hosted-bootstrap/
+            artifacts/native-runtime-hosted/
           if-no-files-found: error
           retention-days: 90

@@ -21,6 +21,8 @@ Enable `signed_profiles` to install with published Saturn, verify canonical
 HTTPS and native owner setup, and enroll archive-only, mirror with reader, and
 paired profiles through the browser. This requires the enrollment probe from
 the candidate source.
+Enable `native_regression` to add the bounded native Runtime regression and
+350 MiB portable export against the same Core and Runtime image IDs.
 Use `producer_probe` on its own to check the published producers and their scoped
 Register wiring before running Mastermind. Its receipt covers the fixture only.
 Promotion uses the complete signed-host acceptance gate in Release qualified Mastermind.
