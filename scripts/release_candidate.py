@@ -40,6 +40,34 @@ def referenced(candidate, reference):
     return read_json(path), path
 
 
+def verify_producer_contracts(candidate, proof, manifest):
+    lock_name = ".release/host-services.json"
+    lock_path = ROOT / lock_name
+    lock = read_json(lock_path)
+    services = lock.get("services", {})
+    require(lock.get("schema") == "mastermind.host-services.v1" and
+            set(services) == {"kernel", "volt", "saturn", "chronos"}, "Invalid host service release pins")
+    versions = {name: entry["version"] for name, entry in services.items()}
+    versions.update({name: (ROOT / ".release" / (name + ".version")).read_text("ascii").strip()
+                     for name in ("servitor", "gryphon", "wyvern")})
+    versions.update(updater=versions["servitor"], servitor_backup=versions["servitor"])
+    group = manifest["mastermind"]
+    require(manifest.get("qualification", {}).get("producer_release_lock") == lock_name and
+            manifest.get("files", {}).get(lock_name) == digest(lock_path) and
+            group.get("host_services") == services and group.get("dependencies") == versions,
+            "Candidate producer tuple differs from the pinned host releases")
+    require(proof.get("dependencies") == versions, "Producer qualification used a different dependency tuple")
+    manifests = proof.get("producer_manifests", {})
+    require(isinstance(manifests, dict) and set(manifests) == set(services),
+            "Exact published producer manifests are required for host qualification")
+    for name, pin in services.items():
+        reference = manifests[name]
+        require(isinstance(reference, dict) and reference.get("sha256") == pin["manifest_sha256"],
+                "Producer qualification used a different published manifest: " + name)
+        published, _ = referenced(candidate, reference)
+        require(published.get("version") == pin["version"], "Producer manifest version differs: " + name)
+
+
 def verify_registry_images(components, identities):
     # Empty Docker client configuration proves anonymous installer access. The
     # image manifests are immutable; this never creates/moves a registry tag.
@@ -165,10 +193,8 @@ def prepare(candidate, output, central, revision, tag, repository):
             provenance.get("components") == components and provenance.get("image_ids") == identities and
             provenance.get("ci_sha256") == record["ci"]["sha256"] and provenance.get("manifest_sha256") == manifest_digest,
             "Image build provenance differs from the tested source, CI output or manifest")
-    # Patched sibling checkouts cannot silently masquerade as published producer releases.
-    producers = read_json(ROOT / ".docs/compatibility.json")
-    require(producers.get("published") is True and all(item.get("status") == "PUBLISHED_QUALIFIED"
-            for item in producers["services"].values()), "Required producer patches are not yet published and qualified")
+    producer_proof, _ = referenced(candidate, record["checks"]["producer_contracts"])
+    verify_producer_contracts(candidate, producer_proof, manifest)
     lock, catalog = policy_catalog(ROOT, central)
     known, _ = referenced(candidate, record.get("known_problems"))
     known_result = known_verify(known, catalog, lock, revision=revision, tag=tag, phase="pre-signing",

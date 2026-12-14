@@ -135,6 +135,45 @@ def test_incomplete_or_mismatched_evidence_never_opens_signing(qualified, promot
         promotion[1].validate_results(record, path, revision, manifest, components)
 
 
+@pytest.mark.parametrize("mismatch", [None, "dependency", "stale_proof", "missing_manifest", "changed_manifest"])
+def test_producer_qualification_binds_the_published_host_tuple(qualified, promotion, monkeypatch, mismatch):
+    record, candidate, _, _, _, save = qualified
+    _, gate = promotion
+    source = candidate / "source"
+    lock = source / ".release/host-services.json"
+    lock.parent.mkdir(parents=True)
+    monkeypatch.setattr(gate, "ROOT", source)
+    services, manifests = {}, {}
+    names = ("kernel", "volt", "saturn", "chronos")
+    for name in names:
+        manifests[name] = save(f"{name}-release.json", {"version": "1.0.0"})
+        services[name] = {"version": "1.0.0", "tag": f"{name}-v1.0.0", "revision": "c" * 40,
+                          "manifest_sha256": manifests[name]["sha256"]}
+    lock.write_text(json.dumps({"schema": "mastermind.host-services.v1", "services": services}), encoding="utf-8")
+    for name in ("servitor", "gryphon", "wyvern"):
+        (lock.parent / (name + ".version")).write_text("2.0.0\n", encoding="ascii")
+    deps = dict.fromkeys(names, "1.0.0")
+    deps.update(dict.fromkeys(("servitor", "updater", "servitor_backup", "gryphon", "wyvern"), "2.0.0"))
+    manifest = {"qualification": {"producer_release_lock": ".release/host-services.json"},
+                "files": {".release/host-services.json": gate.digest(lock)},
+                "mastermind": {"host_services": services, "dependencies": deps}}
+    proof, _ = gate.referenced(candidate, record["checks"]["producer_contracts"])
+    proof.update(dependencies=dict(deps), producer_manifests=manifests)
+    if mismatch == "dependency":
+        deps["chronos"] = "0.2.7"
+    elif mismatch == "stale_proof":
+        proof["dependencies"]["kernel"] = "0.3.7"
+    elif mismatch == "missing_manifest":
+        manifests.pop("saturn")
+    elif mismatch == "changed_manifest":
+        (candidate / "volt-release.json").write_text("{}", encoding="utf-8")
+    if mismatch:
+        with pytest.raises(ValueError):
+            gate.verify_producer_contracts(candidate, proof, manifest)
+    else:
+        gate.verify_producer_contracts(candidate, proof, manifest)
+
+
 @pytest.fixture
 def signed_candidate(tmp_path, promotion):
     promoter, gate = promotion

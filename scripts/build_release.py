@@ -192,6 +192,8 @@ def assemble(args, updater_bundle, *, canonical):
                 raise ValueError("Pinned Gryphon release cannot start without Kernel")
         for name in (manifest_name, manifest_name + ".sig.json", artifact):
             files["vendor/" + helper + "/" + name] = (helper_dir/name).read_bytes()
+    if canonical:
+        files[".release/host-services.json"] = (ROOT / ".release/host-services.json").read_bytes()
     bundle = output/"mastermind-compose.tar.gz"
     with bundle.open("wb") as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as zipped, \
             tarfile.open(fileobj=zipped, mode="w|") as archive:
@@ -213,7 +215,7 @@ def assemble(args, updater_bundle, *, canonical):
     dependencies = {name: pin(name + ".version") for name in ("kernel", "volt", "saturn", "gryphon")}
     dependencies.update(chronos="0.2.7", updater=updater_version, wyvern=wyvern["version"])
     if canonical:
-        host_services = json.loads((ROOT / ".release/host-services.json").read_text("utf-8"))
+        host_services = json.loads(files[".release/host-services.json"])
         dependencies.update({name: entry["version"] for name, entry in host_services["services"].items()})
         dependencies.update(servitor=updater_version, servitor_backup=updater_version)
     else:
@@ -230,7 +232,8 @@ def assemble(args, updater_bundle, *, canonical):
             "health_profile": "mastermind.functional.v1"},
         "files": {name: digest(body) for name, body in sorted(files.items())},
         "qualification": {"published": False, "producer_patch_lock": ".docs/compatibility.json"}}
-    if embedded:
+    if canonical:
+        manifest["qualification"] = {"published": False, "producer_release_lock": ".release/host-services.json"}
         manifest["mastermind"]["host_services"] = host_services["services"]
         manifest["mastermind"]["embedded"] = embedded
         manifest["mastermind"]["weaver_version"] = embedded["weaver"]["version"]
