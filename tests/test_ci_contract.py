@@ -32,9 +32,11 @@ def test_plain_validation_cannot_publish_and_actions_match_immutable_lock():
     lock = json.loads((ROOT / ".github/actions.lock.json").read_text("utf-8"))
     body = (ROOT / ".github/workflows/ci.yml").read_text("utf-8")
     workflow = yaml.safe_load(body)
-    assert workflow["permissions"] == {"contents": "read"}
+    read_only = {"contents": "read", "attestations": "read"}
+    assert workflow["permissions"] == read_only
     assert "secrets." not in body
     for job in workflow["jobs"].values():
+        assert job.get("permissions", read_only) == read_only
         for step in job["steps"]:
             if "uses" in step:
                 action, digest = step["uses"].split("@")
