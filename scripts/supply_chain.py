@@ -3,6 +3,7 @@ import argparse
 import collections
 import hashlib
 import json
+import os
 import subprocess
 import time
 import uuid
@@ -26,6 +27,13 @@ def main():
     output, inputs = ROOT / "artifacts/supply-chain" / run_id, args.scratch.resolve() / run_id
     output.mkdir(parents=True)
     inputs.mkdir(parents=True)
+    owner = (os.geteuid(), os.getegid()) if os.name == "posix" else (10001, 10001)
+    as_root = owner[0] == 0
+    if as_root:
+        owner = (10001, 10001)
+        os.chown(output, *owner)
+        os.chown(inputs, *owner)
+    scanner_user = f"{owner[0]}:{owner[1]}"
     records = []
     def run(name, command, *, timeout=900):
         started = time.monotonic()
@@ -43,8 +51,13 @@ def main():
         run("storage", ["docker", "volume", "create", "--label", "mastermind.purpose=security-audit", volume])
         run("storage-owner", ["docker", "run", "--rm", "--network", "none", "--read-only", "--user", "0:0",
             "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "FOWNER", "--mount", "type=volume,source=" + volume + ",target=/audit",
-            "--entrypoint", "python", TOOL, "-c", "import os; os.chown('/audit',0,0); os.chmod('/audit',0o700); [os.makedirs('/audit/'+n,exist_ok=True) for n in ['cache','tmp']]; [(os.chown(p,10001,10001),os.chmod(p,0o700)) for p in ['/audit/cache','/audit/tmp','/audit']]"])
+            "--entrypoint", "python", TOOL, "-c",
+            ("import os,sys; uid,gid=map(int,sys.argv[1:]); os.chown('/audit',0,0); os.chmod('/audit',0o700); "
+             "[os.makedirs('/audit/'+n,exist_ok=True) for n in ['cache','tmp']]; "
+             "[(os.chown(p,uid,gid),os.chmod(p,0o700)) for p in ['/audit/cache','/audit/tmp','/audit']]"),
+            str(owner[0]), str(owner[1])])
         base = ["docker", "run", "--rm", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+                "--user", scanner_user, "--env", "XDG_CACHE_HOME=/tmp",
                 "--memory", "2g", "--cpus", "2", "--mount", "type=volume,source=" + volume + ",target=/cache,volume-subpath=cache",
                 "--mount", "type=volume,source=" + volume + ",target=/tmp,volume-subpath=tmp"]
         # No source tree, image archive or service credential is mounted during refresh.
@@ -57,6 +70,8 @@ def main():
             archive = inputs / (name + ".tar")
             try:
                 run("export-" + name, ["docker", "save", "--output", str(archive), identity])
+                if as_root:
+                    os.chown(archive, *owner)
                 run("sbom-" + name, [*isolated, "syft", "scan", "docker-archive:/input/" + archive.name,
                     "-o", "syft-json=/output/" + name + ".syft.json", "-o", "cyclonedx-json=/output/" + name + ".cdx.json"])
             finally:
