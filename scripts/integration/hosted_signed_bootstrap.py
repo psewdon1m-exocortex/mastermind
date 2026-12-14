@@ -157,10 +157,17 @@ def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output
     return result
 
 
-def install(stage, manifests, prepared):
+def install(stage, manifests, prepared, saturn_release=None):
     from hosted_install_producers import domain, launch_producers
 
-    cert, private, credentials = launch_producers(manifests, stage)
+    cert, private, credentials = launch_producers(manifests, stage, recovery_material=saturn_release is not None)
+    saturn, saturn_address, authority = None, "", cert
+    if saturn_release:
+        from hosted_saturn_fixture import ADDRESS, launch_saturn
+        saturn = launch_saturn(stage / "saturn", saturn_release, cert, credentials)
+        saturn_address = ADDRESS
+        authority = stage / "producers-and-saturn.crt"
+        authority.write_bytes(cert.read_bytes() + saturn[0].read_bytes())
     fixture = "/opt/mastermind-qualification-producers"
     run("docker", "exec", HOST, "install", "-d", "-m", "0700", fixture)
     run("docker", "exec", HOST, "install", "-d", "-m", "0750", "/etc/exocortex")
@@ -170,8 +177,10 @@ def install(stage, manifests, prepared):
         file.write_text(credentials[name], encoding="ascii")
         file.chmod(0o600)
         run("docker", "cp", str(file), f"{HOST}:{target}")
-    run("docker", "cp", str(cert), f"{HOST}:{fixture}/producers.crt")
+    run("docker", "cp", str(authority), f"{HOST}:{fixture}/producers.crt")
     run("docker", "cp", str(cert), f"{HOST}:/usr/local/share/ca-certificates/mastermind-test-producers.crt")
+    if saturn:
+        run("docker", "cp", str(saturn[0]), f"{HOST}:/usr/local/share/ca-certificates/mastermind-test-saturn.crt")
     run("docker", "exec", HOST, "python3", "-c", r"""
 import json
 import os
@@ -193,15 +202,20 @@ update_env(root / '.env', {
 with Path('/etc/hosts').open('a') as hosts:
     hosts.write('\n172.31.0.2 kernel.mastermind.test volt.mastermind.test chronos.mastermind.test\n'
                 '172.31.0.3 registry.mastermind.test\n')
-Path('/etc/dnsmasq.d/mastermind-fixture.conf').write_text(
+    if sys.argv[2]:
+        hosts.write(sys.argv[2] + ' saturn.mastermind.test\n')
+dns = (
     'bind-dynamic\nlisten-address=172.31.0.4,127.0.0.1\nno-resolv\nserver=127.0.0.11\n'
     'address=/kernel.mastermind.test/172.31.0.2\naddress=/volt.mastermind.test/172.31.0.2\n'
     'address=/chronos.mastermind.test/172.31.0.2\naddress=/registry.mastermind.test/172.31.0.3\n')
+if sys.argv[2]:
+    dns += 'address=/saturn.mastermind.test/' + sys.argv[2] + '\n'
+Path('/etc/dnsmasq.d/mastermind-fixture.conf').write_text(dns)
 daemon = Path('/etc/docker/daemon.json')
 config = json.loads(daemon.read_text())
 config.update({'dns': ['172.31.0.4'], 'insecure-registries': ['registry.mastermind.test:5000']})
 daemon.write_text(json.dumps(config) + '\n')
-""", domain("kernel"))
+""", domain("kernel"), saturn_address)
     run("docker", "exec", HOST, "update-ca-certificates")
     run("docker", "exec", HOST, "systemctl", "restart", "dnsmasq", "docker")
     run("docker", "exec", HOST, "sh", "-ec", "if ! command -v visudo >/dev/null; then "
@@ -216,10 +230,13 @@ daemon.write_text(json.dumps(config) + '\n')
             or manifest["mastermind"]["source_sha"] != prepared["revision"] or updater.get("status") != "PASS"
             or updater.get("version") != prepared["servitor"] or updater.get("own_head") is not True):
         raise ValueError("The signed installer did not start the exact qualified Mastermind candidate")
-    return {"schema": "mastermind.hosted-install.v1", "status": "PASS", "revision": prepared["revision"],
+    receipt = {"schema": "mastermind.hosted-install.v1", "status": "PASS", "revision": prepared["revision"],
             "manifest_sha256": manifest_sha, "state": state["state"],
             "version": state["version"], "doctor": state["doctor"], "components": manifest["mastermind"]["components"],
             "producers": {role: {"version": version, "image": image} for role, (version, image) in manifests.items()}}
+    if saturn_release:
+        receipt["producers"]["saturn"] = saturn_release
+    return receipt, saturn
 
 
 def main():
@@ -230,9 +247,12 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--install", action="store_true", help="Start Mastermind with published Kernel, Volt and Chronos")
     mode.add_argument("--producers-only", action="store_true", help="Check only the published fixture producers")
+    parser.add_argument("--profiles", action="store_true", help="Exercise canonical ingress, native trust and the three Backup profiles")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("The hosted bootstrap probe requires a disposable GitHub-hosted runner")
+    if args.profiles and not args.install:
+        parser.error("Backup profiles require the installed signed host fixture")
     root = Path.cwd()
     if run("git", "rev-parse", "HEAD").strip() != args.revision:
         parser.error("The test source differs from the requested revision")
@@ -245,6 +265,10 @@ def main():
     if args.install or args.producers_only:
         from hosted_install_producers import published_manifests
         manifests = published_manifests(root, args.stage / "producers")
+    saturn_release = None
+    if args.profiles:
+        from hosted_saturn_release import stage_saturn
+        saturn_release = stage_saturn(root, args.stage / "saturn")
     os.environ.pop("GH_TOKEN", None)
     if args.producers_only:
         from hosted_install_producers import launch_producers
@@ -263,9 +287,14 @@ def main():
     (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result), flush=True)
     if manifests:
-        installed = install(args.stage, manifests, result)
+        installed, saturn = install(args.stage, manifests, result, saturn_release)
         (args.output / "install.json").write_text(json.dumps(installed, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(installed), flush=True)
+        if saturn:
+            from hosted_installed_edge import exercise_edge
+            from hosted_saturn_fixture import exercise_profiles
+            exercise_edge(args.stage, args.output, installed)
+            exercise_profiles(saturn, args.output, installed)
 
 
 if __name__ == "__main__":

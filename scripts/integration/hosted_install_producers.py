@@ -1,4 +1,5 @@
 """Launch published Kernel, Volt and Chronos for a clean Mastermind fixture."""
+import base64
 import hashlib
 import json
 import re
@@ -147,7 +148,7 @@ def launch_service(role, mounts, private, environment, image, data_path):
         "--mount", f"type=volume,source={name},target={data_path}", *flags, image, timeout=240)
 
 
-def launch_producers(manifests, stage):
+def launch_producers(manifests, stage, *, recovery_material=False):
     credentials = {role: fresh() for role in
                    ("kernel-owner", "kernel-machine", "volt-owner", "volt-machine", "chronos-machine",
                     "chronos-owner", "chronos-reader", "chronos-db", "mastermind-machine", "servitor-machine")}
@@ -191,7 +192,7 @@ def launch_producers(manifests, stage):
     for role in ("kernel", "volt"):
         launch_service(role, mounts, private, values[role], manifests[role][1], "/app/data")
     wait_http("volt", "/api/v1/health", cert, {**credentials, **files})
-    provision_register(cert, credentials)
+    provision_register(cert, credentials, recovery_material=recovery_material)
     launch_service("chronos-db", mounts, private, {
         "POSTGRES_DB": "chronos", "POSTGRES_USER": "chronos", "POSTGRES_PASSWORD": credentials["chronos-db"],
     }, POSTGRES, "/var/lib/postgresql/data")
@@ -211,7 +212,7 @@ def launch_producers(manifests, stage):
     return cert, private, credentials
 
 
-def provision_register(cert, credentials):
+def provision_register(cert, credentials, *, recovery_material=False):
     chronos = {
         "services.chronos.sni": domain("chronos"), "services.chronos.port": "443",
         "services.chronos.health.path": "/api/health", "services.chronos.health.contract": "private-readiness",
@@ -227,6 +228,18 @@ def provision_register(cert, credentials):
         "services.mastermind.secrets.share_pepper_v1": secrets.token_urlsafe(48),
         "services.mastermind.secrets.chronos_service_token": credentials["chronos-reader"],
     }
+    if recovery_material:
+        import pyrage
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        identity = pyrage.x25519.Identity.generate()
+        signer = Ed25519PrivateKey.generate()
+        application.update({
+            "services.mastermind.secrets.recovery_identity_v1": str(identity),
+            "services.mastermind.secrets.recovery_recipient_v1": str(identity.to_public()),
+            "services.mastermind.secrets.backup_signing_private_v1": base64.b64encode(signer.private_bytes_raw()).decode("ascii"),
+            "services.mastermind.secrets.backup_signing_public_v1": base64.b64encode(signer.public_key().public_bytes_raw()).decode("ascii"),
+        })
     with client("kernel", cert) as kernel, client("volt", cert) as volt:
         checked(kernel.post("/api/auth/login", json={"access_key": credentials["kernel-owner"]}), 200)
         checked(volt.post("/api/v1/session", json={"access_key": credentials["volt-owner"]}), 200, 201)
