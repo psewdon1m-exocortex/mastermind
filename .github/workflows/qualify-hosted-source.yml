@@ -15,6 +15,10 @@ on:
         description: Exercise the signed Mastermind bootstrap on a clean systemd host
         type: boolean
         default: false
+      signed_install:
+        description: Run the signed bootstrap and install with published Kernel, Volt and Chronos
+        type: boolean
+        default: false
 permissions:
   contents: read
   attestations: read
@@ -88,7 +92,7 @@ jobs:
           PY
           python scripts/supply_chain.py --images .local/verify-image-ids.json
       - name: Probe nested Docker in an isolated systemd host
-        if: inputs.signed_bootstrap != true
+        if: inputs.signed_bootstrap != true && inputs.signed_install != true
         run: |
           mkdir -p artifacts/hosted-host
           name="mastermind-host-probe-$GITHUB_RUN_ID"
@@ -110,15 +114,19 @@ jobs:
           docker logs "$name" > artifacts/hosted-host/boot.log 2>&1 || true
           docker exec "$name" journalctl --no-pager -u docker > artifacts/hosted-host/docker.log 2>&1 || true
           exit 1
-      - name: Prepare the exact signed Mastermind release on a clean host
-        if: inputs.signed_bootstrap
+      - name: Qualify the exact signed Mastermind release on a clean host
+        if: inputs.signed_bootstrap || inputs.signed_install
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_REVISION: ${{ inputs.revision }}
+          SIGNED_INSTALL: ${{ inputs.signed_install }}
         run: |
-          git show "$GITHUB_SHA:scripts/integration/hosted_signed_bootstrap.py" > "$RUNNER_TEMP/mastermind-signed-bootstrap.py"
-          python "$RUNNER_TEMP/mastermind-signed-bootstrap.py" --revision "$SOURCE_REVISION" \
-            --stage "$RUNNER_TEMP/mastermind-signed-bootstrap" --output artifacts/hosted-bootstrap
+          git show "$GITHUB_SHA:scripts/integration/hosted_signed_bootstrap.py" > "$RUNNER_TEMP/hosted_signed_bootstrap.py"
+          git show "$GITHUB_SHA:scripts/integration/hosted_install_producers.py" > "$RUNNER_TEMP/hosted_install_producers.py"
+          options=()
+          if [[ "$SIGNED_INSTALL" == true ]]; then options+=(--install); fi
+          python "$RUNNER_TEMP/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
+            --stage "$RUNNER_TEMP/mastermind-signed-bootstrap" --output artifacts/hosted-bootstrap "${options[@]}"
       - name: Retain candidate verification evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

@@ -15,6 +15,8 @@ the receipt to the bundle SHA-256, the published ancestor and the candidate
 revision. The run retains exact CI, vulnerability scan and Linux sandbox
 evidence. Enable `signed_bootstrap` to assemble and sign a disposable fixture from
 the verified images and run the release bootstrap on a clean systemd host.
+Enable `signed_install` to continue through the installer and its readiness check
+with published Kernel, Volt and Chronos on the isolated fixture network.
 Promotion uses the complete signed-host acceptance gate in Release qualified Mastermind.
 
 ## Contents

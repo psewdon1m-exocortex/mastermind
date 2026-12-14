@@ -18,6 +18,7 @@ VOLUMES = (
 )
 FIXTURE_ORIGIN = "/opt/mastermind-qualification-transport"
 HOST_ROOT = "/opt/exocortex/mastermind"
+RELEASE_TRANSPORT = "/opt/qualification/release-assets"
 
 
 def run(*args, timeout=180):
@@ -111,11 +112,18 @@ def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output
     run("openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072", "-out", str(key))
     key.chmod(0o600)
     run("openssl", "pkey", "-in", str(key), "-pubout", "-out", str(fixture / "mastermind.pem"))
+    run("docker", "exec", HOST, "install", "-d", "-m", "0755", RELEASE_TRANSPORT)
     print(run(sys.executable, "scripts/integration/build_host_candidate.py", version,
               "--servitor-installer", str(installer), "--host-helper-bundles", str(helpers),
               "--wyvern-bundle", str(wyvern), "--component-inputs", ".local/verify-components",
               "--verified-ci", f"artifacts/ci/{revision}/result.json", timeout=1200), end="", flush=True)
-    release_path = f"/opt/qualification/release-assets/psewdon1m-exocortex/mastermind/releases/download/mastermind-v{version}"
+    local = fixture / ("release-" + version) / "mastermind-release.json"
+    manifest = json.loads(local.read_bytes())
+    staged = {"schema": "mastermind.hosted-signed-fixture.v1", "revision": revision, "state": "STAGED",
+              "manifest_sha256": digest(local), "components": manifest["mastermind"]["components"],
+              "servitor": manifest["mastermind"]["dependencies"]["servitor"]}
+    (output / "bundle.json").write_text(json.dumps(staged, indent=2) + "\n", encoding="utf-8")
+    release_path = f"{RELEASE_TRANSPORT}/psewdon1m-exocortex/mastermind/releases/download/mastermind-v{version}"
     cert, tls_key = stage / "transport.crt", stage / "transport.key"
     run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-keyout", str(tls_key),
         "-out", str(cert), "-subj", "/CN=github.com", "-addext", "subjectAltName=DNS:github.com",
@@ -136,9 +144,8 @@ def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output
     hosted_bootstrap = run("docker", "exec", HOST, "sh", release_path + "/bootstrap.sh", timeout=180)
     (output / "bootstrap.log").write_text(hosted_bootstrap, encoding="utf-8")
     installation = json.loads(run("docker", "exec", HOST, "cat", HOST_ROOT + "/installation.json"))
-    local = fixture / ("release-" + version) / "mastermind-release.json"
     remote = json.loads(run("docker", "exec", HOST, "cat", HOST_ROOT + "/mastermind-release.json"))
-    if (installation["state"] != "PREPARED" or remote != json.loads(local.read_bytes())
+    if (installation["state"] != "PREPARED" or remote != manifest
             or remote["mastermind"]["source_sha"] != revision
             or remote["mastermind"]["dependencies"]["servitor"] != pin(root, "servitor.version")):
         raise ValueError("The signed bootstrap did not prepare the exact verified candidate")
@@ -150,11 +157,77 @@ def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output
     return result
 
 
+def install(stage, manifests, prepared):
+    from hosted_install_producers import domain, launch_producers
+
+    cert, private, credentials = launch_producers(manifests, stage)
+    fixture = "/opt/mastermind-qualification-producers"
+    run("docker", "exec", HOST, "install", "-d", "-m", "0700", fixture)
+    run("docker", "exec", HOST, "install", "-d", "-m", "0750", "/etc/exocortex")
+    for name, target in (("mastermind-machine", fixture + "/kernel.token"),
+                         ("servitor-machine", "/etc/exocortex/updater-kernel.token")):
+        file = private / name
+        file.write_text(credentials[name], encoding="ascii")
+        file.chmod(0o600)
+        run("docker", "cp", str(file), f"{HOST}:{target}")
+    run("docker", "cp", str(cert), f"{HOST}:{fixture}/producers.crt")
+    run("docker", "cp", str(cert), f"{HOST}:/usr/local/share/ca-certificates/mastermind-test-producers.crt")
+    run("docker", "exec", HOST, "python3", "-c", r"""
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+assert socket.gethostname() == 'mastermind-qualification-host' and os.geteuid() == 0
+root = Path('/opt/exocortex/mastermind')
+sys.path.insert(0, str(root / 'packaging'))
+from install import update_env
+
+assert json.loads((root / 'installation.json').read_bytes())['state'] == 'PREPARED'
+fixture = Path('/opt/mastermind-qualification-producers')
+update_env(root / '.env', {
+    'KERNEL_URL': 'https://' + sys.argv[1], 'MASTERMIND_PUBLIC_URL': 'https://mastermind.qualification.test',
+    'KERNEL_TOKEN_FILE': str(fixture / 'kernel.token'), 'TRUST_CA_FILE': str(fixture / 'producers.crt'),
+})
+with Path('/etc/hosts').open('a') as hosts:
+    hosts.write('\n172.31.0.2 kernel.mastermind.test volt.mastermind.test chronos.mastermind.test\n'
+                '172.31.0.3 registry.mastermind.test\n')
+Path('/etc/dnsmasq.d/mastermind-fixture.conf').write_text(
+    'bind-dynamic\nlisten-address=172.31.0.4,127.0.0.1\nno-resolv\nserver=127.0.0.11\n'
+    'address=/kernel.mastermind.test/172.31.0.2\naddress=/volt.mastermind.test/172.31.0.2\n'
+    'address=/chronos.mastermind.test/172.31.0.2\naddress=/registry.mastermind.test/172.31.0.3\n')
+daemon = Path('/etc/docker/daemon.json')
+config = json.loads(daemon.read_text())
+config.update({'dns': ['172.31.0.4'], 'insecure-registries': ['registry.mastermind.test:5000']})
+daemon.write_text(json.dumps(config) + '\n')
+""", domain("kernel"))
+    run("docker", "exec", HOST, "update-ca-certificates")
+    run("docker", "exec", HOST, "systemctl", "restart", "dnsmasq", "docker")
+    run("docker", "exec", HOST, "sh", "-ec", "if ! command -v visudo >/dev/null; then "
+        "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo; fi", timeout=180)
+    run("docker", "exec", HOST, "mastermind-install", "install", timeout=800)
+    state = json.loads(run("docker", "exec", HOST, "cat", HOST_ROOT + "/installation.json"))
+    body = run("docker", "exec", HOST, "cat", HOST_ROOT + "/mastermind-release.json")
+    manifest = json.loads(body)
+    manifest_sha = run("docker", "exec", HOST, "sha256sum", HOST_ROOT + "/mastermind-release.json").split()[0]
+    updater = state["doctor"]["dependencies"]["updater"]
+    if (state["state"] not in {"OWNER_SETUP_REQUIRED", "LOCAL_READY"} or manifest_sha != prepared["manifest_sha256"]
+            or manifest["mastermind"]["source_sha"] != prepared["revision"] or updater.get("status") != "PASS"
+            or updater.get("version") != prepared["servitor"] or updater.get("own_head") is not True):
+        raise ValueError("The signed installer did not start the exact qualified Mastermind candidate")
+    return {"schema": "mastermind.hosted-install.v1", "status": "PASS", "revision": prepared["revision"],
+            "manifest_sha256": manifest_sha, "state": state["state"],
+            "version": state["version"], "doctor": state["doctor"], "components": manifest["mastermind"]["components"],
+            "producers": {role: {"version": version, "image": image} for role, (version, image) in manifests.items()}}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--install", action="store_true", help="Start Mastermind with published Kernel, Volt and Chronos")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("The hosted bootstrap probe requires a disposable GitHub-hosted runner")
@@ -165,12 +238,20 @@ def main():
     args.output.mkdir(parents=True)
     args.stage.mkdir(mode=0o700)
     installer, helpers, wyvern = stage_inputs(root, args.stage)
+    manifests = None
+    if args.install:
+        from hosted_install_producers import published_manifests
+        manifests = published_manifests(root, args.stage / "producers")
     os.environ.pop("GH_TOKEN", None)
     compose = ("docker", "compose", "-f", "scripts/integration/host.compose.yml")
     create_sandbox(compose)
     result = bootstrap(root, args.revision, version, installer, helpers, wyvern, args.stage, args.output)
     (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result), flush=True)
+    if manifests:
+        installed = install(args.stage, manifests, result)
+        (args.output / "install.json").write_text(json.dumps(installed, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(installed), flush=True)
 
 
 if __name__ == "__main__":
