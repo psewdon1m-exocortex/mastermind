@@ -154,8 +154,9 @@ def launch_producers(manifests, stage):
     private, mounts = stage / "private", stage / "producer-mounts"
     private.mkdir(mode=0o700)
     mounts.mkdir(mode=0o755)
+    # Volt decodes this device identity as an unpadded base64url value.
     files = {"volt-access": credentials["volt-owner"], "volt-machine": credentials["volt-machine"],
-             "volt-device.key": secrets.token_hex(32), "chronos-reader": credentials["chronos-reader"]}
+             "volt-device.key": fresh(), "chronos-reader": credentials["chronos-reader"]}
     for filename, value in files.items():
         path = mounts / filename
         path.write_text(value, encoding="ascii")
