@@ -5,6 +5,9 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from hosted_signed_bootstrap import run
@@ -24,6 +27,34 @@ def qualified_images(revision):
     if any(not re.fullmatch(r"sha256:[a-f0-9]{64}", image) for image in images.values()):
         raise ValueError("Native regression requires complete tested image references")
     return images
+
+
+def wait_for_owner_readiness(owner):
+    # Compose health only establishes that the HTTP server is live. Core indexes
+    # the seeded Vault and initializes owner authentication after startup.
+    origin = f"http://localhost:{PORT}"
+    last = "no response"
+    for _ in range(60):
+        try:
+            with urllib.request.urlopen(origin + "/readyz", timeout=2) as response:
+                if response.status == 200:
+                    break
+        except urllib.error.URLError as error:
+            last = str(error)
+        time.sleep(1)
+    else:
+        raise ValueError("Native Core readiness did not settle: " + last)
+    login = urllib.request.Request(origin + "/api/auth/login", method="POST",
+                                   headers={"Origin": origin, "Content-Type": "application/json"},
+                                   data=json.dumps({"access_key": owner.read_text("utf-8")}).encode())
+    try:
+        with urllib.request.urlopen(login, timeout=8) as response:
+            if response.status != 200:
+                raise ValueError(f"Native owner session did not initialize: HTTP {response.status}")
+    except urllib.error.HTTPError as error:
+        answer = json.loads(error.read(4096))
+        code = answer.get("error", {}).get("code", "")
+        raise ValueError(f"Native owner session did not initialize: HTTP {error.code} {code}") from None
 
 
 def run_native(revision):
@@ -56,8 +87,15 @@ def run_native(revision):
     try:
         subprocess.run([*COMPOSE, "up", "-d", "--no-build", "--wait", "--wait-timeout", "180"],
                        env=env, check=True, timeout=230)
+        wait_for_owner_readiness(owner)
         subprocess.run(["node", "scripts/native_runtime_regression.cjs", "--trust-generated-fixture", "--close-first-settings"],
                        env={**env, "SOAK_CREDENTIAL_ROOT": browser.as_posix()}, check=True, timeout=960)
+    except (ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        OUTPUT.mkdir(parents=True, exist_ok=True)
+        if not (OUTPUT / "result.json").exists():
+            (OUTPUT / "result.json").write_text(json.dumps({"status": "FAIL", "revision": revision,
+                                                             "message": str(error)}, indent=2) + "\n", encoding="utf-8")
+        raise
     finally:
         subprocess.run([*COMPOSE, "down"], env=env, check=True, timeout=90)
     result = json.loads((OUTPUT / "result.json").read_bytes())
