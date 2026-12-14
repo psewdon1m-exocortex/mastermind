@@ -55,6 +55,15 @@ def launch_sftp(folder, sftp):
     name = PROJECT + "-sftp"
     volume = name + "-store"
     run("docker", "volume", "create", volume)
+    # Docker creates the mount point before the SFTP entrypoint provisions the user.
+    # The official development fixture authenticates as vault (1001:1001).
+    mount = f"type=volume,source={volume},target=/gateway"
+    run("docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--cap-add", "CHOWN",
+        "--security-opt", "no-new-privileges:true", "--mount", mount, "--entrypoint", "chown",
+        PROXY_IMAGE, "1001:1001", "/gateway", timeout=45)
+    run("docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--user", "1001:1001",
+        "--security-opt", "no-new-privileges:true", "--mount", mount, "--entrypoint", "sh",
+        PROXY_IMAGE, "-ec", "mkdir /gateway/qualification-write && rmdir /gateway/qualification-write", timeout=45)
     files = {
         sftp / "users.conf": "/etc/sftp/users.conf",
         sftp / "ssh_host_ed25519_key": "/hostkeys/ssh_host_ed25519_key",
