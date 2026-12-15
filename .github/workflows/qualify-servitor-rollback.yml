@@ -1,0 +1,56 @@
+name: Qualify the Servitor version return
+on:
+  workflow_dispatch:
+    inputs:
+      patch_sha256:
+        description: SHA-256 of the reviewed Servitor patch
+        required: true
+      source_tree:
+        description: Git tree of the exact Servitor candidate
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: servitor-rollback-qualification
+  cancel-in-progress: false
+jobs:
+  linux:
+    if: github.ref == 'refs/heads/main'
+    environment: mastermind-qualification-source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: psewdon1m-exocortex/servitor
+          ref: fa59fcc22949e764daf1b3e8fa8ef0f50d3785e5
+          persist-credentials: false
+      - name: Verify the exact Servitor tree under test
+        env:
+          SERVITOR_PATCH_BASE64: ${{ secrets.SERVITOR_ROLLBACK_PATCH }}
+          SERVITOR_PATCH_SHA: ${{ inputs.patch_sha256 }}
+          SERVITOR_SOURCE_TREE: ${{ inputs.source_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVITOR_PATCH_SHA" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$SERVITOR_SOURCE_TREE" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = fa59fcc22949e764daf1b3e8fa8ef0f50d3785e5
+          test -n "$SERVITOR_PATCH_BASE64"
+          umask 077
+          patch=$(mktemp "$RUNNER_TEMP/servitor-rollback.XXXXXX")
+          trap 'rm -f -- "$patch"' EXIT
+          printf '%s' "$SERVITOR_PATCH_BASE64" | base64 --decode > "$patch"
+          printf '%s  %s\n' "$SERVITOR_PATCH_SHA" "$patch" | sha256sum --check --status
+          unset SERVITOR_PATCH_BASE64
+          git apply --index --whitespace=error "$patch"
+          git diff --cached --check
+          test "$(git write-tree)" = "$SERVITOR_SOURCE_TREE"
+          printf 'Verified source tree %s\n' "$SERVITOR_SOURCE_TREE"
+      - name: Exercise signed update and version-return contracts on Linux
+        env:
+          GOTOOLCHAIN: go1.24.13
+        run: |
+          go version
+          go test -count=1 -run '^TestMastermind' -v ./internal/engine
+          go test -count=1 ./...
+
