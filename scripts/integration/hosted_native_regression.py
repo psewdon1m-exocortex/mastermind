@@ -33,22 +33,25 @@ def wait_for_owner_readiness(owner):
     # Compose health only establishes that the HTTP server is live. Core indexes
     # the seeded Vault and initializes owner authentication after startup.
     origin = f"http://localhost:{PORT}"
+    endpoint = f"http://127.0.0.1:{PORT}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     last = "no response"
-    for _ in range(60):
+    until = time.monotonic() + 80
+    while time.monotonic() < until:
         try:
-            with urllib.request.urlopen(origin + "/readyz", timeout=2) as response:
+            with opener.open(endpoint + "/readyz", timeout=2) as response:
                 if response.status == 200:
                     break
-        except urllib.error.URLError as error:
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as error:
             last = str(error)
         time.sleep(1)
     else:
         raise ValueError("Native Core readiness did not settle: " + last)
-    login = urllib.request.Request(origin + "/api/auth/login", method="POST",
+    login = urllib.request.Request(endpoint + "/api/auth/login", method="POST",
                                    headers={"Origin": origin, "Content-Type": "application/json"},
                                    data=json.dumps({"access_key": owner.read_text("utf-8")}).encode())
     try:
-        with urllib.request.urlopen(login, timeout=8) as response:
+        with opener.open(login, timeout=8) as response:
             if response.status != 200:
                 raise ValueError(f"Native owner session did not initialize: HTTP {response.status}")
     except urllib.error.HTTPError as error:
@@ -90,11 +93,21 @@ def run_native(revision):
         wait_for_owner_readiness(owner)
         subprocess.run(["node", "scripts/native_runtime_regression.cjs", "--trust-generated-fixture", "--close-first-settings"],
                        env={**env, "SOAK_CREDENTIAL_ROOT": browser.as_posix()}, check=True, timeout=960)
-    except (ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         OUTPUT.mkdir(parents=True, exist_ok=True)
         if not (OUTPUT / "result.json").exists():
             (OUTPUT / "result.json").write_text(json.dumps({"status": "FAIL", "revision": revision,
                                                              "message": str(error)}, indent=2) + "\n", encoding="utf-8")
+        try:
+            process = subprocess.run(
+                ["docker", "exec", PROJECT + "-core-1", "python", "-c",
+                 "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:18390/readyz',timeout=5).status)"],
+                capture_output=True, text=True, check=False, timeout=12,
+            )
+            diagnosis = process.stdout + process.stderr
+        except (OSError, subprocess.TimeoutExpired) as diagnostic_error:
+            diagnosis = str(diagnostic_error)
+        (OUTPUT / "core-loopback-diagnosis.log").write_text(diagnosis, encoding="utf-8")
         raise
     finally:
         subprocess.run([*COMPOSE, "down"], env=env, check=True, timeout=90)
