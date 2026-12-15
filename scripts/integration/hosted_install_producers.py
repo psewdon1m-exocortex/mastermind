@@ -275,7 +275,10 @@ def provision_register(cert, credentials, *, recovery_material=False):
             checked(kernel.put("/api/machine-principals/" + name, json={
                 "token_sha256": hashlib.sha256(credentials[name].encode()).hexdigest(),
                 "allowed_keys": allowed, "enabled": True}), 200)
-        resolved = checked(kernel.post("/api/v1/register/resolve", json={"keys": release_keys},
+    # Kernel prefers its operator session cookie. Use a fresh client so this
+    # check actually authenticates the registered head's machine identity.
+    with client("kernel", cert) as machine:
+        resolved = checked(machine.post("/api/v1/register/resolve", json={"keys": release_keys},
                            headers={"Authorization": "Bearer " + credentials["mastermind-machine"]}), 200)
         if (resolved["schema"] != "exocortex.register.resolution.v1" or set(resolved["values"]) != set(release_keys)
                 or resolved["values"]["repositories.mastermind.url"]["value"] != public["repositories.mastermind.url"]):
