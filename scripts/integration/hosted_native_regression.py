@@ -91,7 +91,7 @@ def run_native(revision):
         subprocess.run([*COMPOSE, "up", "-d", "--no-build", "--wait", "--wait-timeout", "180"],
                        env=env, check=True, timeout=230)
         wait_for_owner_readiness(owner)
-        subprocess.run(["node", "scripts/native_runtime_regression.cjs", "--trust-generated-fixture", "--close-first-settings"],
+        subprocess.run(["node", ".local/hosted-native-regression.cjs", "--trust-generated-fixture", "--close-first-settings"],
                        env={**env, "SOAK_CREDENTIAL_ROOT": browser.as_posix()}, check=True, timeout=960)
     except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         OUTPUT.mkdir(parents=True, exist_ok=True)

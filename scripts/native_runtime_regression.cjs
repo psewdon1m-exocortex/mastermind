@@ -1,8 +1,8 @@
 // Owner-approved bounded native regression; this does not claim long-duration stability.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
-const {chromium}=require('./lib/browser.cjs');
 const root=path.resolve(__dirname,'..'),port=Number(process.env.SOAK_PORT||18394),origin='http://localhost:'+port;
+const {chromium}=require(path.join(root,'scripts/lib/browser.cjs'));
 const project=process.env.SOAK_PROJECT||'mastermind-runtime-soak';
 assert.match(project,/^mastermind-runtime-soak(?:-[a-z0-9-]+)?$/);assert.ok(Number.isInteger(port)&&port>1024&&port<65536);
 const credentials=path.resolve(root,process.env.SOAK_CREDENTIAL_ROOT||'.local/'+project.replace(/^mastermind-/,''));
@@ -25,9 +25,24 @@ function inspect(){return ['core','runtime'].map(name=>{const state=JSON.parse(e
     assert.equal(login.status(),200);const csrf=(await login.json()).csrf,headers={Origin:origin,'X-CSRF-Token':csrf};
     async function api(route,method='GET',data){const response=await context.request.fetch(origin+route,{method,headers,data,timeout:180000});
       assert.equal(response.status(),200,route+' HTTP '+response.status());return response.json();}
-    async function ready(){for(let i=0;i<120;i++){const state=await api('/api/status');if(state.status==='HEALTHY'&&state.runtime?.bridge?.ready&&state.runtime.startup_allowed)return state;
-      await sleep(500);}throw Error('Runtime did not become ready');}
     const page=await context.newPage();let connections=0,frames=0;page.on('websocket',socket=>{if(socket.url().includes('websockify')){connections++;socket.on('framereceived',()=>frames++);}});
+    async function diagnostic(stage, state){
+      const runtime=state.runtime||{};
+      log({event:'NATIVE_READINESS',stage,shell:state.status,runtime:runtime.state,
+           startup_allowed:runtime.startup_allowed===true,owner_setup_required:runtime.owner_setup_required===true,
+           bridge_ready:runtime.bridge?.ready===true,connections,frames});
+      await page.screenshot({path:path.join(output,stage+'.png')});
+    }
+    async function ready(){
+      let state;
+      for(let i=0;i<120;i++){
+        state=await api('/api/status');
+        if(state.status==='HEALTHY'&&state.runtime?.bridge?.ready&&state.runtime.startup_allowed)return state;
+        await sleep(500);
+      }
+      await diagnostic('readiness-failed',state);
+      throw Error('Runtime did not become ready');
+    }
     async function connect(){
       for(let attempt=0;attempt<120;attempt++){
         const response=await page.goto(origin+'/runtime/index.html?autoconnect=1&path=runtime/websockify&resize=remote');
@@ -38,7 +53,11 @@ function inspect(){return ['core','runtime'].map(name=>{const state=JSON.parse(e
     }
     await connect();
     if(process.argv.includes('--inspect')){await page.screenshot({path:path.join(output,'initial.png')});log({status:'INSPECT_ONLY',containers:inspect()});return;}
-    if(process.argv.includes('--trust-generated-fixture')){await page.mouse.click(880,608);await sleep(3000);}
+    if(process.argv.includes('--trust-generated-fixture')){
+      await diagnostic('owner-setup-before-click',await api('/api/status'));
+      await page.mouse.click(880,608);await sleep(3000);
+      await diagnostic('owner-setup-after-click',await api('/api/status'));
+    }
     if(process.argv.includes('--close-first-settings')){await page.mouse.click(1418,14);await sleep(700);}
     if(process.argv.includes('--setup-only')){await page.screenshot({path:path.join(output,'after-setup.png')});log({status:'SETUP_ONLY',containers:inspect()});return;}
     const initial=await ready(),baseline=inspect(),started=Date.now(),run=crypto.randomBytes(6).toString('hex');
