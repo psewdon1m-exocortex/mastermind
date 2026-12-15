@@ -212,11 +212,17 @@ def exercise_profiles(saturn, output, installed):
             code = Path(".local/host-fixture/enrollment.json")
             code.write_text(json.dumps({"code": enrollment["code"]}), encoding="utf-8")
             code.chmod(0o600)
+            report = Path("artifacts/host-enrollment." + profile + ".json")
+            screenshot = report.with_suffix(".png")
+            command = ["node", ".local/hosted-probe-enrollment.cjs", "--profile=" + profile]
             try:
-                log = run("node", ".local/hosted-probe-enrollment.cjs", "--profile=" + profile, timeout=630)
+                log = run(*command, timeout=590)
             finally:
                 code.unlink(missing_ok=True)
-            report = Path("artifacts/host-enrollment." + profile + ".json")
+                if report.is_file():
+                    shutil.copyfile(report, output / report.name)
+                if screenshot.is_file():
+                    shutil.copyfile(screenshot, output / screenshot.name)
             evidence = json.loads(report.read_bytes())
             if evidence["profile"] != profile or evidence["capabilities"] != scopes or evidence["state"] != "COMPLETED":
                 raise ValueError("Signed Backup browser evidence differs for " + profile)
@@ -225,13 +231,18 @@ def exercise_profiles(saturn, output, installed):
             if doctor["status"] != "PASS" or doctor["capabilities"] != scopes:
                 raise ValueError("Doctor did not confirm the enrolled Backup profile " + profile)
             (output / (profile + ".log")).write_text(log, encoding="utf-8")
-            shutil.copyfile(report, output / report.name)
-            screenshot = report.with_suffix(".png")
-            shutil.copyfile(screenshot, output / screenshot.name)
             receipts.append({"profile": profile, "capabilities": scopes, "reader": doctor["reader"],
                              "request_id": evidence["request_id"]})
             if profile != "paired":
-                checked(owner.delete("/api/v1/backup-services/" + enrollment["service"]["id"]), 200, 204)
+                # Exercise the same service-scoped disconnect an owner would
+                # use before enrolling a different profile on the same host.
+                disconnected = run(*command, "--review", "--disconnect-after", timeout=200)
+                reviewed = report.with_name(report.stem + ".review.json")
+                after = json.loads(reviewed.read_bytes())
+                if after["request_id"] != evidence["request_id"] or not after.get("disconnect_job"):
+                    raise ValueError("The scoped disconnect did not follow the same reviewed initialization")
+                (output / (profile + "-disconnect.log")).write_text(disconnected, encoding="utf-8")
+                shutil.copyfile(reviewed, output / reviewed.name)
     proof = {"schema": "mastermind.hosted-backup-profiles.v1", "status": "PASS", "revision": installed["revision"],
              "manifest_sha256": installed["manifest_sha256"], "components": installed["components"], "profiles": receipts}
     (output / "profiles.json").write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")

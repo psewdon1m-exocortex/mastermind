@@ -12,6 +12,32 @@ if(!output.startsWith(path.join(root,'artifacts')+path.sep))throw Error('Soak ou
 fs.mkdirSync(output,{recursive:true});
 const maximumDuration=15*60*1000,requiredCheckpoints=6;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+// KasmVNC exposes pixels rather than Obsidian controls. On the fixed test
+// viewport, match the trust prompt and its button before sending the one click.
+async function trustPromptVisible(page) {
+  const screenshot = await page.screenshot();
+  return page.evaluate(async encoded => {
+    const data = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+    const frame = await createImageBitmap(new Blob([data], {type:'image/png'}));
+    if (frame.width !== 1440 || frame.height !== 1000) { frame.close(); return false; }
+    const context = new OffscreenCanvas(frame.width, frame.height).getContext('2d');
+    context.drawImage(frame, 0, 0);
+    frame.close();
+    const gray = (x, y) => context.getImageData(x, y, 1, 1).data[0];
+    const hasText = (x, y, width, height) => {
+      const pixels = context.getImageData(x, y, width, height).data;
+      let dark = 0;
+      for (let index = 0; index < pixels.length; index += 4) {
+        if (pixels[index] < 100 && pixels[index + 1] < 100 && pixels[index + 2] < 100) dark += 1;
+      }
+      return dark > width * height / 20;
+    };
+    return [[465,370],[984,550],[790,598],[780,618]].every(([x,y]) => gray(x,y) >= 242)
+      && gray(430,370) < 242 && gray(1010,550) < 242
+      && hasText(457,377,350,23) && hasText(788,600,184,15);
+  }, screenshot.toString('base64'));
+}
+
 const log=data=>{const line=JSON.stringify({utc:new Date().toISOString(),...data});fs.appendFileSync(path.join(output,'events.jsonl'),line+'\n');console.log(line);};
 function inspect(){return ['core','runtime'].map(name=>{const state=JSON.parse(execFileSync('docker',['inspect',project+'-'+name+'-1'],{encoding:'utf8'}))[0];
   return {name,image:state.Image,started:state.State.StartedAt,restarts:state.RestartCount,oom:state.State.OOMKilled,
@@ -54,11 +80,31 @@ function inspect(){return ['core','runtime'].map(name=>{const state=JSON.parse(e
     await connect();
     if(process.argv.includes('--inspect')){await page.screenshot({path:path.join(output,'initial.png')});log({status:'INSPECT_ONLY',containers:inspect()});return;}
     if(process.argv.includes('--trust-generated-fixture')){
-      await diagnostic('owner-setup-before-click',await api('/api/status'));
-      await page.mouse.click(880,608);await sleep(3000);
-      await diagnostic('owner-setup-after-click',await api('/api/status'));
+      const fixture = execFileSync('docker',['exec',project+'-runtime-1','python','-c',
+        "import json; from pathlib import Path; p=Path('/vault/current'); assert (p/'Runtime soak.md').is_file(); assert json.loads((p/'.obsidian/community-plugins.json').read_text())==['mastermind-bridge']; print('OWN_SOAK_FIXTURE')"],
+        {encoding:'utf8',timeout:10000}).trim();
+      assert.equal(fixture,'OWN_SOAK_FIXTURE','Trust is restricted to the generated soak Vault');
+      let state, prompt = false;
+      const deadline = Date.now() + 90000;
+      while(Date.now() < deadline) {
+        state = await api('/api/status');
+        const runtime = state.runtime;
+        if(runtime?.state === 'running' && runtime.display_ready && runtime.startup_allowed
+          && runtime.owner_setup_required && await trustPromptVisible(page)) {
+          prompt = true;
+          break;
+        }
+        await sleep(700);
+      }
+      if(!prompt) {
+        await diagnostic('owner-setup-prompt-missing',state);
+        throw Error('The generated Vault trust prompt did not render');
+      }
+      await diagnostic('owner-setup-before-click',state);
+      await page.mouse.click(880,608);
+      await diagnostic('owner-setup-after-click',await ready());
     }
-    if(process.argv.includes('--close-first-settings')){await page.mouse.click(1418,14);await sleep(700);}
+    if(process.argv.includes('--close-first-settings')){await page.keyboard.press('Escape');await sleep(700);}
     if(process.argv.includes('--setup-only')){await page.screenshot({path:path.join(output,'after-setup.png')});log({status:'SETUP_ONLY',containers:inspect()});return;}
     const initial=await ready(),baseline=inspect(),started=Date.now(),run=crypto.randomBytes(6).toString('hex');
     log({status:'STARTED',profile:'bounded-native-regression',required_checkpoints:requiredCheckpoints,maximum_ms:maximumDuration,run,containers:baseline,bridge:initial.runtime.bridge});

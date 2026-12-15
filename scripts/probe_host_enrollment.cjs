@@ -13,9 +13,11 @@ const profiles={
 const requestedProfile=process.argv.find(value=>value.startsWith('--profile='))?.slice('--profile='.length);
 const profile=requestedProfile??'paired';
 const review=process.argv.includes('--review');
+const disconnect=process.argv.includes('--disconnect-after');
 
 (async()=>{
   assert.ok(Object.hasOwn(profiles,profile),'Choose archive-only, mirror-reader or paired');
+  assert.ok(!disconnect||review,'Review the exact linked job before disconnecting the fixture');
   const clean=process.argv.includes('--clean-host'),host=clean?'mastermind-clean-install-host':'mastermind-qualification-host',port=clean?18446:18445;
   const project=clean?'mastermind-clean-install':'mastermind-host-qualification';
   const identity=execFileSync('docker',['inspect','--format',
@@ -26,41 +28,60 @@ const review=process.argv.includes('--review');
   try{
     const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1920,height:1080}});
     const page=await context.newPage();
-    await page.goto(origin+'/settings');
-    await page.getByLabel('Access Key',{exact:true}).fill(key);
-    const [login]=await Promise.all([
-      page.waitForResponse(response=>new URL(response.url()).pathname==='/api/auth/login'&&response.request().method()==='POST'),
-      page.getByRole('button',{name:'Enter service',exact:true}).click(),
-    ]);
-    assert.equal(login.status(),200,'Owner settings login failed');
-    await page.getByRole('heading',{name:'settings',exact:true}).waitFor();
+    const signIn=page.getByLabel('Access Key',{exact:true});
+    const settings=page.getByRole('heading',{name:'settings',exact:true});
+    const dialog=page.getByRole('dialog',{name:'Initialize Servitor Backup',exact:true});
+    async function openSettings(){
+      await page.goto(origin+'/settings');
+      await signIn.or(settings).waitFor();
+      if(await signIn.isVisible()){
+        const signInWithKey=async()=>{
+          await signIn.fill(key);
+          const [login]=await Promise.all([
+            page.waitForResponse(response=>new URL(response.url()).pathname==='/api/auth/login'&&response.request().method()==='POST'),
+            page.getByRole('button',{name:'Enter service',exact:true}).click(),
+          ]);
+          return login.status();
+        };
+        let status=await signInWithKey();
+        if(status===429){
+          // Earlier probes share this disposable runner's IP. Honor the
+          // normal login window and retry only an explicit limit response.
+          await page.waitForTimeout(61000);
+          status=await signInWithKey();
+        }
+        assert.equal(status,200,'Owner settings login failed');
+        await signIn.waitFor({state:'hidden'});
+      }
+      await settings.waitFor();
+    }
+    await openSettings();
     let requestId;
     if(!review){
       const file=path.join(root,clean?'.local/clean-install/enrollment.json':'.local/host-fixture/enrollment.json');
       const {code}=JSON.parse(fs.readFileSync(file,'utf8'));
       assert.ok(typeof code==='string'&&/^[A-Za-z0-9_-]{32}$/.test(code),'The lab fixture needs a fresh setup code');
       await page.locator('[data-agent-init]').click();
-      await page.getByRole('heading',{name:'Initialize Servitor Backup',exact:true}).waitFor();
-      await page.getByLabel('One-time setup code',{exact:true}).fill(code);
+      await dialog.locator('button[type=submit]:enabled').waitFor();
+      await dialog.getByLabel('One-time setup code',{exact:true}).fill(code);
+      const submit=dialog.getByRole('button',{name:/^(Initialize|Repair connection)$/});
       const [response]=await Promise.all([
         page.waitForResponse(item=>new URL(item.url()).pathname===enrollmentRoute && item.request().method()==='POST'),
-        page.getByRole('button',{name:'Initialize',exact:true}).click(),
+        submit.click(),
       ]);
       assert.equal(response.status(),200,'The host did not accept the typed enrollment');
       requestId=(await response.json()).request_id;
       assert.match(requestId,/^(?:[a-f0-9]{32}|[a-f0-9-]{36})$/);
     }
     let previous, result;
-    for(let tick=0;tick<600;tick++){
+    const deadline=Date.now()+(review?30000:420000);
+    while(Date.now()<deadline){
       await page.waitForTimeout(1000);
       result=await page.evaluate(async route=>{
         const r=await fetch(route);
         return r.ok?await r.json():{state:'RECONNECTING',http:r.status};
       },statusRoute).catch(()=>({state:'RECONNECTING'}));
-      if(result.http===401){
-        const login=await page.evaluate(async access_key=>(await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({access_key})})).status,key);
-        assert.equal(login,200,'Owner session reconnection failed');
-      }
+      if(result.http===401)await openSettings();
       if(result.state!==previous){
         console.log(JSON.stringify({utc:new Date().toISOString(),state:result.state}));
         previous=result.state;
@@ -74,9 +95,29 @@ const review=process.argv.includes('--review');
     if(requestId)assert.equal(result.request_id,requestId,'Expected the enrollment submitted by this run');
     assert.equal(result.state,'COMPLETED','Signed enrollment did not complete');
     assert.deepEqual(result.capabilities,profiles[profile]);
-    if(!review)await page.getByText('Connection and required functions verified.',{exact:true}).waitFor();
-    await page.goto(origin+'/settings');
+    // Servitor may restart Core while accepting this action and invalidate
+    // the original browser session. The owner reviews the same durable job.
+    assert.match(result.job_id,/^[A-Za-z0-9_-]{1,128}$/);
+    await openSettings();
+    const recorded=page.locator('[data-agents] p').filter({hasText:'Initialization: COMPLETED · '+result.job_id});
+    await recorded.getByRole('button',{name:'Review initialization',exact:true}).click();
+    await dialog.getByText('Connection and required functions verified.',{exact:true}).waitFor();
     await page.screenshot({path:path.join(root,'artifacts/host-enrollment'+suffix+'.png')});
+    if(disconnect){
+      await dialog.getByRole('button',{name:'Close',exact:true}).click();
+      await page.getByRole('button',{name:'Disconnect backup worker',exact:true}).click();
+      const [accepted]=await Promise.all([
+        page.waitForResponse(item=>new URL(item.url()).pathname==='/api/owner/agents/neptune/unlink' && item.request().method()==='POST'),
+        page.getByRole('button',{name:'Unlink agent',exact:true}).click(),
+      ]);
+      assert.equal(accepted.status(),200,'Signed Backup did not accept the scoped disconnect');
+      const job=(await accepted.json()).id;
+      assert.match(job,/^neptune-unlink-[0-9]+-[a-f0-9]+$/);
+      await page.getByText('Backup worker disconnected from Mastermind. Automatic backups are off.',{exact:true})
+        .waitFor({timeout:90000});
+      evidence.disconnect_job=job;
+      fs.writeFileSync(path.join(root,'artifacts/host-enrollment'+suffix+'.json'),JSON.stringify(evidence,null,2));
+    }
     console.log('PASS Servitor Backup enrollment '+profile);
   }finally{await browser.close();}
 })().catch(error=>{console.error(String(error.message).split('\n')[0]);process.exitCode=1;});
