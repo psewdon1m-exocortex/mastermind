@@ -1,6 +1,6 @@
 # Documentation authority and maintenance
 
-Reviewed against the workspace `.docs` on **2026-10-06**. Central
+Reviewed on **2026-12-15** against General revision `01da45d`. Central
 [Part 00](https://github.com/psewdon1m-exocortex/general/blob/main/PART_00_SYSTEM_UNIFICATION_SPECIFICATION.md)
 is authoritative. In this workspace it is `exocortex/.docs`; the links below address
 the separate `psewdon1m-exocortex/general` repository so this checkout remains usable
@@ -28,7 +28,7 @@ implementation gaps without redefining them as supported alternatives.
 | [Part 10](https://github.com/psewdon1m-exocortex/general/blob/main/PART_10_SERVICE_AGENTS_UI_AND_OPERATOR_WORKFLOWS.md) | Backup, Updates, Gryphon and Wyvern Settings workflows; Operations, Backup and Releases |
 | [Part 11](https://github.com/psewdon1m-exocortex/general/blob/main/PART_11_INITIAL_MULTI_SERVICE_DEPLOYMENT.md) | Reference deployment profile; this documentation task does not deploy that topology |
 | [Part 12](https://github.com/psewdon1m-exocortex/general/blob/main/PART_12_KNOWN_DEPLOYMENT_AND_OPERATIONS_PROBLEMS.md) | Complete known-problem qualification on the exact outgoing release candidate |
-| [Part 13](https://github.com/psewdon1m-exocortex/general/blob/main/PART_13_HOST_DEPENDENCIES_AND_EXTENSION_GUIDE.md) | Mastermind ensures Updater, Neptune, Gryphon and default local Wyvern; shared-agent release authority belongs to the host |
+| [Part 13](https://github.com/psewdon1m-exocortex/general/blob/main/PART_13_HOST_DEPENDENCIES_AND_EXTENSION_GUIDE.md) | Mastermind ensures Servitor, Servitor Backup, Gryphon and default local Wyvern. Servitor owns shared-agent releases on the host. |
 
 The 2026-10-05 [synchronization enrollment decision](https://github.com/psewdon1m-exocortex/general/blob/main/decisions/2026-10-05-synchronization-enrollment.md)
 updates Parts 03, 09 and 10: Mastermind can enroll archive, mirror or both; the
@@ -42,12 +42,12 @@ assets are no longer copied into Mastermind. [policy-lock.json](policy-lock.json
 now records the central repository, immutable baseline revision and Part 12 digest
 needed for reproducible evidence verification. It is not a competing source of rules.
 
-The reference is deliberately **publication_ready: false**. The central checkout
-contains newer uncommitted decisions, and current conformance gaps have not been
-closed by this documentation work. Updating links or reading a pinned catalog must
-not lift the release gate. Before publication, adopt the required central changes
-in an immutable revision, update its digest, resolve the applicable gaps and collect
-new qualification before explicitly changing that readiness field.
+The policy lock includes the December Servitor decisions and the matching Part 12
+catalog from the same immutable General revision. The reference currently sets
+**publication_ready: false** pending signed-host qualification and verification
+of the exact Mastermind release artifacts. Promotion requires a complete Part 12
+report tied to the source revision and manifest, including the final signature
+and public asset checks.
 
 Verification reads the locked commit through `--central-checkout` or
 `MASTERMIND_POLICY_CHECKOUT`. The sibling `.docs` Git checkout is used automatically

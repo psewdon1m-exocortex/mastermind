@@ -33,6 +33,30 @@ def test_private_admin_routes_are_absent_from_browser_listener(api):
         assert local.post("/v1/operations", json={"kind": "backup", "command": "whoami"}).status_code == 422
 
 
+def test_replication_remains_read_only_and_legacy_manual_commands_are_rejected(api, monkeypatch):
+    _, service = api
+    calls = []
+
+    async def control(operation):
+        calls.append(operation)
+        assert operation == "status"
+        return {"active": False, "mirror_active": False}
+
+    monkeypatch.setattr(service.neptune, "control", control)
+    with TestClient(create_admin_app(service), base_url="http://mastermind-admin") as local:
+        response = local.post("/v1/replication/reconcile", json={})
+        assert response.status_code == 403
+        assert response.json()["error"] == "SCHEDULE_REQUIRED"
+        client = AdminClient(service.config, client=local)
+        with pytest.raises(DomainError, match="Settings") as rejected:
+            execute(parser().parse_args(["replication", "reconcile"]), service.config, client)
+        assert rejected.value.code == "SCHEDULE_REQUIRED"
+        data, code = execute(parser().parse_args(["replication", "status"]), service.config, client)
+        assert code == 0
+        assert data["agent"] == {"active": False, "mirror_active": False}
+    assert calls == ["status"]
+
+
 def test_doctor_is_read_only_and_never_claims_unknown_dependencies_or_edge_pass(monkeypatch, request):
     # Keep the maintenance thread alive without allowing a separate writer to change SQLite during this check.
     monkeypatch.setattr(Service, "maintain", lambda service: service.stop_event.wait())

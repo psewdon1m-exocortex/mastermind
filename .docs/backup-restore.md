@@ -120,6 +120,15 @@ The central update contract has a default 128 MiB decoded ZIP ceiling at the
 privileged boundary and requires the smallest supported end-to-end bound. Update
 archives must use transient memory or verified tmpfs and the exact copy downloaded
 to the operator. Later recovery verifies the original ZIP against the job's digest.
-The inspected Core still uses filesystem staging; this is a documented gap in
-[Conformance](conformance.md), not permission to retain update archives on disk.
+Core stages the update ZIP on the verified private `/run/mastermind-update` tmpfs.
+The mount has a 1536 MiB ceiling within Core's 2 GiB memory limit. Before creating
+the snapshot, Core checks for four times the estimated Vault and database snapshot
+size plus 32 MiB of free space to allow for intermediate packing files.
+Servitor uses its own scoped sealed spool under `/dev/shm`.
+
+For an approved larger transport profile, set `MASTERMIND_MAX_UPDATE_BYTES` in
+Mastermind's deployment environment and match it in the operator-managed Nginx
+saved-backup location. Both private tmpfs mounts must have space for their
+respective work. [Conformance](conformance.md) tracks signed-host verification of
+the effective limits and recovery.
 See [Releases](releases.md#apply-and-automatic-recovery).

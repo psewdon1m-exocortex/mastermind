@@ -4,6 +4,7 @@ import collections
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 import uuid
@@ -19,6 +20,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--images", type=Path, required=True, help="JSON mapping core/runtime/worker to immutable image identities")
     parser.add_argument("--scratch", type=Path, default=ROOT / ".local/security-audit", help="Disposable image archive storage; must have sufficient free disk")
+    parser.add_argument("--cache-volume", help="Reuse an existing Mastermind security-audit volume and refresh its database")
     args = parser.parse_args()
     images = json.loads(args.images.read_text("utf-8"))
     if set(images) != {"core", "runtime", "worker"}:
@@ -45,10 +47,19 @@ def main():
         if completed.returncode:
             raise ValueError("Security tool step failed: " + name)
         print("PASS " + name, flush=True)
-    volume = "mastermind-security-" + run_id.lower()
+    volume = args.cache_volume or "mastermind-security-" + run_id.lower()
+    if not re.fullmatch(r"mastermind-security-[0-9]{8}t[0-9]{6}z-[a-f0-9]{8}", volume):
+        raise SystemExit("Cache volume must be a Mastermind security-audit volume")
     result = {"schema": "mastermind.supply-chain.v1", "images": images, "steps": records, "reports": {}}
     try:
-        run("storage", ["docker", "volume", "create", "--label", "mastermind.purpose=security-audit", volume])
+        if args.cache_volume:
+            label = subprocess.check_output(["docker", "volume", "inspect", "--format",
+                '{{index .Labels "mastermind.purpose"}}', volume], text=True).strip()
+            if label != "security-audit":
+                raise ValueError("Cache volume must belong to Mastermind security audit")
+            run("storage", ["docker", "volume", "inspect", "--format", "{{.Name}}", volume])
+        else:
+            run("storage", ["docker", "volume", "create", "--label", "mastermind.purpose=security-audit", volume])
         run("storage-owner", ["docker", "run", "--rm", "--network", "none", "--read-only", "--user", "0:0",
             "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "FOWNER", "--mount", "type=volume,source=" + volume + ",target=/audit",
             "--entrypoint", "python", TOOL, "-c",

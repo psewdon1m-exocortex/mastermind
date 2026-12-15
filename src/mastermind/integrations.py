@@ -44,15 +44,11 @@ class Neptune:
         await self.client.aclose()
 
     async def control(self, operation):
-        routes = {"status": ("GET", "/v1/projects/mastermind/status"),
-                  "archive": ("POST", "/v1/projects/mastermind/runs"),
-                  "mirror": ("POST", "/v1/projects/mastermind/mirror/runs")}
-        if operation not in routes:
-            raise ValueError("Unsupported Neptune owner operation")
-        method, route = routes[operation]
+        if operation != "status":
+            raise ValueError("Only backup worker status is available through this adapter")
         try:
             async with asyncio.timeout(60):
-                async with self.client.stream(method, route, headers=self.headers("owner-reference")) as response:
+                async with self.client.stream("GET", "/v1/projects/mastermind/status", headers=self.headers("owner-reference")) as response:
                     if response.status_code not in (200, 201, 202):
                         code = "NEPTUNE_INCOMPATIBLE" if response.status_code == 404 else "NEPTUNE_REJECTED"
                         raise DomainError(code, "The local Servitor backup worker could not complete this operation.", 503)

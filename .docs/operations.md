@@ -81,7 +81,6 @@ docker exec mastermind-core-1 mastermind vault validate
 docker exec mastermind-core-1 mastermind reindex
 docker exec mastermind-core-1 mastermind graph rebuild
 docker exec mastermind-core-1 mastermind replication status
-docker exec mastermind-core-1 mastermind replication reconcile
 ```
 
 ## Startup and shutdown
@@ -110,10 +109,30 @@ Operation retention depends on its kind; Vault ZIP staging expires after 15 idle
 Settings → Updates discovers the approved exact application version. The required
 flow downloads a fresh full encrypted ZIP to the operator and submits the same
 bytes to the scoped host job without a second normal confirmation. Keep the saved
-ZIP for interrupted or later recovery. Observe the durable job, actual runtime
-version and functional health; a lost response is not a successful update.
+ZIP for interrupted or later recovery. During an interruption the Updates dialog
+labels its last observed state and resumes status checks for the existing
+operation. After signing in again, reopen Updates and match the request or job ID.
+Confirm the terminal job state, running version and functional readiness before
+starting another update.
 See [Releases](releases.md#apply-and-automatic-recovery) for the complete contract
 and the explicitly recorded implementation gap.
+
+If Core is unavailable after an interrupted update, find the affected Mastermind
+job with `sudo servitor jobs` on its host. Wait for its previous migration process
+to stop. From the operator computer, stream the original ZIP to the host over
+SSH. This restores the saved snapshot and discards later changes. Use a POSIX
+shell and an account with noninteractive recovery privileges on the host.
+
+```sh
+backup=mastermind-backup.zip
+job=EXACT_SERVITOR_JOB_ID
+bytes=$(wc -c < "$backup" | tr -d '[:space:]')
+ssh -T operator@mastermind-host "sudo -n mastermind-install recover --job $job --archive-size $bytes --confirm-saved" < "$backup"
+```
+
+The command prints the accepted job and request IDs. Check the same job for
+`ROLLED_BACK`, then verify `mastermind-install doctor` and the running version.
+If the acknowledgement is lost, inspect the job before retrying.
 
 ## Diagnostics and retention
 

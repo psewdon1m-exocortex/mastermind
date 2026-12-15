@@ -1,10 +1,14 @@
+import hashlib
 import importlib.util
 import io
 import json
 import shutil
+import socket
 import sys
 import tarfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -64,6 +68,144 @@ def test_installer_doctor_preserves_diagnostic_and_failure_status(release_tools,
     monkeypatch.setattr(installer, "run", command)
     assert installer.main() == exit_code
     assert json.loads(capsys.readouterr().out) == diagnostic
+
+
+def test_installer_sends_the_servitor_local_host_header(release_tools, monkeypatch):
+    _, installer, _ = release_tools
+    token = "a" * 43
+    path = "/v1/jobs/spool-fixture"
+    observed = []
+
+    class LocalHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            actual = (self.path, self.headers.get("Host"), self.headers.get("X-Servitor-Token"))
+            observed.append(actual)
+            status = 200 if actual == (path, "updater.local", token) else 400
+            payload = b'{"id": "spool-fixture"}'
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    with HTTPServer(("127.0.0.1", 0), LocalHandler) as server:
+        server.timeout = 3
+        worker = Thread(target=server.handle_request)
+
+        def connect(connection):
+            connection.sock = socket.create_connection(server.server_address, timeout=3)
+
+        # Change only the socket connection so the real HTTP client writes the headers.
+        monkeypatch.setattr(installer.ServitorConnection, "connect", connect)
+        worker.start()
+        try:
+            assert installer.servitor_request(token, "GET", path, 200) == {"id": "spool-fixture"}
+        finally:
+            worker.join(timeout=5)
+    assert observed == [(path, "updater.local", token)]
+
+
+@pytest.mark.parametrize("mode", ["valid", "wrong", "short", "extra", "foreign", "uncertain"])
+def test_installer_recovers_only_the_interrupted_head_and_original_zip(release_tools, monkeypatch, tmp_path, mode):
+    _, installer, _ = release_tools
+    token = "a" * 43
+    credential = tmp_path / "secrets/core/updater_token"
+    credential.parent.mkdir(parents=True)
+    credential.write_text(token, encoding="ascii")
+    archive = b"PK-original-saved-copy"
+    digest = hashlib.sha256(archive).hexdigest()
+    job_id, request_id, spool_id = "spool-fixture", "b" * 32, "c" * 32
+    parent = "/v1/heads/mastermind/backup-spools"
+    spool = parent + "/" + spool_id
+    uploaded = b""
+    requests = []
+    original = tmp_path / "original.zip"
+    original.write_bytes({
+        "wrong": b"XX" + archive[2:], "short": archive[:-1], "extra": archive + b"X",
+    }.get(mode, archive))
+
+    def request(provided, method, route, expected, *, document=None, stream=None, size=None):
+        nonlocal uploaded
+        assert provided == token
+        requests.append((method, route, expected))
+        if route == "/v1/jobs/" + job_id:
+            return {"id": job_id, "request_id": request_id, "head_id": "other" if mode == "foreign" else "mastermind",
+                    "service": "mastermind", "state": "ROLLBACK_FAILED", "backup_sha256": digest,
+                    "mutation_started": True, "rollback_available": True, "backup_filename": "mastermind-backup.zip"}
+        if route == parent:
+            assert document == {"request_id": request_id, "filename": "mastermind-backup.zip",
+                                "size": len(archive), "sha256": digest}
+            return {"spool_id": spool_id}
+        if route == spool + "/content":
+            assert size == len(archive)
+            uploaded = b"".join(stream)
+            return None
+        if route == spool + "/seal":
+            return {"state": "SEALED", "size": len(uploaded), "sha256": hashlib.sha256(uploaded).hexdigest()}
+        if route == "/v2/jobs/" + job_id + "/rollback-saved-spool":
+            assert document == {"spool_id": spool_id, "operator_saved": True}
+            if mode == "uncertain":
+                raise ValueError("Synthetic lost acknowledgement")
+            return {"id": job_id, "request_id": request_id, "state": "ROLLING_BACK"}
+        assert (method, route, expected) == ("DELETE", spool, 204)
+        return None
+
+    monkeypatch.setattr(installer, "servitor_request", request)
+    monkeypatch.setattr(installer.select, "select", lambda readers, *_: (readers, [], []))
+    with original.open("rb") as source:
+        if mode == "valid":
+            assert installer.recover(tmp_path, job_id, len(archive), source) == {
+                "job_id": job_id, "request_id": request_id, "state": "ROLLING_BACK", "sha256": digest,
+            }
+            assert uploaded == archive
+        else:
+            errors = {"wrong": "original saved ZIP", "short": "before the declared size", "extra": "exceeds the declared size",
+                      "foreign": "does not accept", "uncertain": "Inspect the same job"}
+            with pytest.raises(ValueError, match=errors[mode]):
+                installer.recover(tmp_path, job_id, len(archive), source)
+
+    path = "/v2/jobs/" + job_id + "/rollback-saved-spool"
+    assert sum(route == path for _, route, _ in requests) == int(mode in ("valid", "uncertain"))
+    if mode == "foreign":
+        assert len(requests) == 1
+    assert (("DELETE", spool, 204) in requests) == (mode not in ("valid", "foreign"))
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux installer subprocess boundary")
+def test_installer_names_failed_operation_without_printing_arguments_or_output(release_tools, capsys):
+    _, installer, _ = release_tools
+    command = [sys.executable, "-c", "import sys; print(sys.argv[1]); sys.exit(7)", "fixture-private"]
+    with pytest.raises(ValueError, match=r"Host command failed: install signed Servitor Backup \(exit 7\)") as error:
+        installer.run(command, operation="install signed Servitor Backup")
+    assert "fixture-private" not in str(error.value)
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("fatal", "code"), [
+    (b"GitHub release returned HTTP 503", "WYVERN_RELEASE_HTTP_503"),
+    (b'Get "https://api.github.com/repos/psewdon1m-exocortex/wyvern/releases/tags/wyvern-v0.0.13": fixture-private',
+     "WYVERN_RELEASE_TRANSPORT"),
+    (b"Wyvern docker operation failed", "WYVERN_DOCKER_FAILED"),
+    (b"Verified image does not report the selected Wyvern identity", "WYVERN_IMAGE_IDENTITY"),
+    (b"release signature verification failed", "WYVERN_RELEASE_TRUST"),
+    (b"GitHub release returned HTTP 503 fixture-private", "WYVERN_ERROR_UNCLASSIFIED"),
+    (b"", "WYVERN_ERROR_UNCLASSIFIED"),
+])
+def test_installer_wyvern_failure_only_releases_fixed_diagnostics(release_tools, fatal, code):
+    _, installer, _ = release_tools
+    output = b"fixture-private\n" + fatal + b"\n"
+    assert installer.wyvern_failure(bytearray(output)) == code
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux installer subprocess boundary")
+def test_installer_wyvern_failure_preserves_exit_status_and_redacts_process_output(release_tools, capsys):
+    _, installer, _ = release_tools
+    command = [sys.executable, "-c",
+               "import sys; print(sys.argv[1], flush=True); print('GitHub release returned HTTP 403', file=sys.stderr); sys.exit(1)",
+               "fixture-private"]
+    with pytest.raises(ValueError, match=r"\(exit 1; WYVERN_RELEASE_HTTP_403\)$") as error:
+        installer.run(command, operation="configure the signed Wyvern link", failure_detail=installer.wyvern_failure)
+    assert "fixture-private" not in str(error.value)
+    assert capsys.readouterr() == ("", "")
 
 
 @pytest.mark.skipif(not shutil.which("openssl"), reason="OpenSSL is required on the Linux deployment host")

@@ -15,8 +15,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         name, tag = match.groups()
+        releases_root = ROOT/name/"releases/download"
+        if not releases_root.is_dir():
+            self.send_error(404)
+            return
         releases = []
-        for folder in sorted((ROOT/name/"releases/download").iterdir()):
+        for folder in sorted(releases_root.iterdir()):
             if not folder.is_dir() or tag and folder.name != tag:
                 continue
             releases.append({"tag_name": folder.name, "draft": False, "prerelease": False,

@@ -1,1 +1,1 @@
-servitor-v0.6.32
+servitor-v0.6.34

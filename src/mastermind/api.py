@@ -168,7 +168,7 @@ class Service:
             except Exception:  # noqa: BLE001 — never leave an unobserved failed startup task with an empty diagnosis
                 self.failure = self.failure or "STARTUP_FAILED"
                 return
-            if self.ready or self.failure not in {"RUNTIME_UNAVAILABLE", "KERNEL_UNAVAILABLE", "DEPENDENCY_UNAVAILABLE"}:
+            if self.ready or self.failure not in {"RUNTIME_UNAVAILABLE", "KERNEL_UNAVAILABLE", "DEPENDENCY_UNAVAILABLE", "VAULT_BUSY"}:
                 return
             if self.stop_event.wait(delay):
                 return

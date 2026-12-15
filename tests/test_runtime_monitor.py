@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from mastermind.runtime_monitor import RuntimeMonitor
 
 
-def test_startup_retries_only_unavailable_dependencies_and_observes_unexpected_failures():
+def test_startup_retries_busy_or_unavailable_dependencies_and_observes_unexpected_failures():
     from mastermind.api import Service
     class Stop:
         def __init__(self):
@@ -19,7 +19,7 @@ def test_startup_retries_only_unavailable_dependencies_and_observes_unexpected_f
     attempts = []
     def start():
         attempts.append(1)
-        context.failure = "RUNTIME_UNAVAILABLE"
+        context.failure = "RUNTIME_UNAVAILABLE" if len(attempts) == 1 else "VAULT_BUSY"
         if len(attempts) == 3:
             context.ready, context.failure = True, None
     context.start = start

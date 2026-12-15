@@ -10,6 +10,29 @@ function request(route,headers={},servername='mastermind.qualification.test',bod
     res.on('end',()=>resolve({http:res.statusCode,headers:res.headers,text}));
   });req.setTimeout(10000,()=>req.destroy(Error('Deadline')));req.on('error',reject);req.end(body);
 });}
+function checkDeclaredSize(route, method, size) {
+  return new Promise((resolve, reject) => {
+    const req = https.request({
+      hostname: '127.0.0.1', port: 18445, servername: 'mastermind.qualification.test',
+      rejectUnauthorized: false, path: route, method,
+      headers: {
+        Host: 'mastermind.qualification.test', Expect: '100-continue',
+        'Content-Length': size, 'Content-Type': 'application/octet-stream',
+      },
+    }, res => {
+      resolve(res.statusCode);
+      req.destroy();
+    });
+    req.setTimeout(10000, () => req.destroy(Error('Upload boundary deadline')));
+    req.on('error', reject);
+    req.on('continue', () => {
+      // Only inspect ingress acceptance. The signed lifecycle probe supplies the actual ZIP.
+      resolve(100);
+      req.destroy();
+    });
+    req.flushHeaders();
+  });
+}
 (async()=>{
   const results=[];
   const health=await request('/healthz');assert.equal(health.http,200);assert.deepEqual(JSON.parse(health.text),{status:'ok'});
@@ -29,6 +52,15 @@ function request(route,headers={},servername='mastermind.qualification.test',bod
   await assert.rejects(request('/healthz',{},'foreign.example'));
   results.push('Host and SNI reject foreign authority');
   assert.equal((await request('/api/auth/login',{'Content-Type':'application/json'},undefined,'x'.repeat(257*1024))).http,413);
+  const savedCopy = '/api/owner/updates/' + '0'.repeat(32) + '/saved-backup';
+  const updateLimit = 128 * 1024 ** 2;
+  const ordinaryLimit = 16 * 1024 ** 2;
+  const atLimit = await checkDeclaredSize(savedCopy, 'PUT', updateLimit);
+  // Nginx may wait for the body or upstream can reject the unauthenticated request early.
+  assert.ok([100, 401, 403].includes(atLimit), `Expected ingress admission at the saved ZIP limit, received ${atLimit}`);
+  assert.equal(await checkDeclaredSize(savedCopy, 'PUT', updateLimit + 1), 413);
+  assert.equal(await checkDeclaredSize('/api/owner/updates/check', 'POST', ordinaryLimit + 1), 413);
+  results.push('declared saved ZIP size accepts 128 MiB and rejects one byte more, with the smaller adjacent API limit');
   const marker='edge-capability-redaction-'+Date.now();await request('/s/'+marker+'?secret='+marker);
   await request('/healthz?secret='+marker);
   results.push('ingress request bound and private capability route exercised');

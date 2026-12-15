@@ -83,10 +83,16 @@ const output=path.join(root,'artifacts/vault-archive');fs.mkdirSync(output,{recu
     await page.locator('.sidebar').getByRole('link',{name:'Settings',exact:true}).click();
     await page.setViewportSize({width:390,height:844});
     await card.scrollIntoViewIfNeeded();
-    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-    const first=await card.getByRole('button',{name:'Create and download snapshot',exact:true}).boundingBox();
-    const second=await card.getByRole('button',{name:'Download Vault ZIP',exact:true}).boundingBox();
-    assert.ok(second.y>=first.y+first.height);
+    await page.waitForFunction(()=>{
+      const manual=document.querySelector('[data-card="backup"] .backup-manual-group');
+      const snapshot=manual?.querySelector('[data-backup]');
+      const vault=manual?.querySelector('[data-vault-backup]');
+      if(innerWidth!==390||!snapshot||!vault)return false;
+      const first=snapshot.getBoundingClientRect();
+      const second=vault.getBoundingClientRect();
+      return first.height>0&&second.height>0&&second.top>=first.bottom
+        &&document.documentElement.scrollWidth<=innerWidth;
+    },null,{timeout:5000});
     await card.screenshot({path:path.join(output,'backup-card-mobile.png')});
     check('Paired actions stack without horizontal overflow on mobile');
     assert.deepEqual(errors,[]);report.status='PASS';

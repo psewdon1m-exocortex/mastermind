@@ -1,14 +1,16 @@
 """Own-service installer; preparation never starts containers or edits ingress."""
 import argparse
+import http.client
 import json
 import os
 import platform
 import re
-import selectors
 import secrets
-import shutil
-import stat
+import select
+import selectors
 import signal
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -24,11 +26,42 @@ if sys.platform == "linux":
 
 ROOT = Path("/opt/exocortex/mastermind")
 POLICY = "mastermind.installation.v1"
+UPDATER_SOCKET = "/run/exocortex/updater.sock"
+MAX_RECOVERY_BYTES = 8 * 1024**3
 
 
-def run(args, *, cwd=None, timeout=300, capture=False, accepted_codes=(0,)):
+WYVERN_FAILURES = {
+    b"Wyvern release trust is not provisioned": "WYVERN_RELEASE_TRUST",
+    b"release signer is not trusted": "WYVERN_RELEASE_TRUST",
+    b"release signature verification failed": "WYVERN_RELEASE_TRUST",
+    b"Wyvern installation requires published installer provenance": "WYVERN_RELEASE_PROVENANCE",
+    b"Wyvern installer provenance is invalid": "WYVERN_RELEASE_PROVENANCE",
+    b"Wyvern release is not qualified for installation": "WYVERN_RELEASE_PROVENANCE",
+    b"release identity mismatch": "WYVERN_RELEASE_PROVENANCE",
+    b"Wyvern docker operation failed": "WYVERN_DOCKER_FAILED",
+    b"Verified image does not report the selected Wyvern identity": "WYVERN_IMAGE_IDENTITY",
+    b"An interrupted Wyvern transaction requires repair before another update": "WYVERN_REPAIR_REQUIRED",
+}
+
+
+def wyvern_failure(output):
+    # The pinned Servitor CLI emits one fatal error as its last line.
+    # Only fixed diagnostic codes and a three-digit HTTP status may cross this boundary.
+    lines = output.rstrip().splitlines()
+    if not lines:
+        return "WYVERN_ERROR_UNCLASSIFIED"
+    last = bytes(lines[-1])
+    if match := re.fullmatch(rb"GitHub release returned HTTP ([1-5][0-9]{2})", last):
+        return "WYVERN_RELEASE_HTTP_" + match[1].decode("ascii")
+    if last.startswith(b'Get "https://api.github.com/repos/psewdon1m-exocortex/wyvern/releases/tags/'):
+        return "WYVERN_RELEASE_TRANSPORT"
+    return WYVERN_FAILURES.get(last, "WYVERN_ERROR_UNCLASSIFIED")
+
+
+def run(args, *, cwd=None, timeout=300, capture=False, accepted_codes=(0,), operation=None, failure_detail=None):
     # Never print command arguments: some installer operations carry credentials
     # in their input file, and diagnostic failures must remain bounded.
+    label = operation or Path(args[0]).name
     process = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     deadline, body = time.monotonic()+timeout, bytearray()
     try:
@@ -37,18 +70,19 @@ def run(args, *, cwd=None, timeout=300, capture=False, accepted_codes=(0,)):
             while selector.get_map():
                 remaining = deadline-time.monotonic()
                 if remaining <= 0:
-                    raise ValueError("Host command deadline exceeded: "+Path(args[0]).name)
+                    raise ValueError("Host command deadline exceeded: "+label)
                 for key, _ in selector.select(min(remaining, 0.25)):
                     chunk = os.read(key.fileobj.fileno(), 65536)
                     if not chunk:
                         selector.unregister(key.fileobj)
                     elif len(body)+len(chunk) > 1024*1024:
-                        raise ValueError("Host command output limit exceeded: "+Path(args[0]).name)
+                        raise ValueError("Host command output limit exceeded: "+label)
                     else:
                         body.extend(chunk)
             process.wait(timeout=max(0.01, deadline-time.monotonic()))
         if process.returncode not in accepted_codes:
-            raise ValueError("Host command failed: "+Path(args[0]).name+" (exit "+str(process.returncode)+")")
+            detail = "; " + failure_detail(body) if failure_detail is not None else ""
+            raise ValueError(f"Host command failed: {label} (exit {process.returncode}{detail})")
         return body.decode("utf-8") if capture else None
     finally:
         try:
@@ -255,17 +289,19 @@ def install(directory):
     command = "servitor" if canonical else "updater"
     machine_token = Path("/etc/exocortex/updater-kernel.token")
     if machine_token.is_file() and config.get("KERNEL_URL"):
-        run([command, "host", "configure-kernel", "--url", config["KERNEL_URL"], "--token-file", str(machine_token)], timeout=30)
+        run([command, "host", "configure-kernel", "--url", config["KERNEL_URL"], "--token-file", str(machine_token)], timeout=30, operation="configure Servitor Kernel access")
     if canonical:
-        run([command, "backup", "install", "--payload", str(directory / "vendor/servitor-backup")], timeout=600)
+        run([command, "backup", "install", "--payload", str(directory / "vendor/servitor-backup")], timeout=600, operation="install signed Servitor Backup")
     else:
-        run([command, "neptune", "install", "--bundle", str(directory / "vendor/neptune")], timeout=600)
-    run([command, "gryphon", "install", "--bundle", str(directory / "vendor/gryphon")], timeout=600)
-    run([command, "gryphon", "link", "--head", "mastermind"], timeout=60)
+        run([command, "neptune", "install", "--bundle", str(directory / "vendor/neptune")], timeout=600, operation="install signed Neptune worker")
+    run([command, "gryphon", "install", "--bundle", str(directory / "vendor/gryphon")], timeout=600, operation="install signed Gryphon")
+    run([command, "gryphon", "link", "--head", "mastermind"], timeout=60, operation="link Mastermind to Gryphon")
     capabilities = json.loads(run([command, "wyvern", "capabilities"], capture=True))
     if capabilities.get("schema") != "exocortex.wyvern.updater.v1" or capabilities.get("api_version") != 1:
         raise ValueError("The host Servitor does not support Wyvern v1")
-    run([command, "wyvern", "bootstrap", "--head", "mastermind", "--manifest", str(directory / "vendor/wyvern/wyvern-release.json")], timeout=600)
+    run([command, "wyvern", "bootstrap", "--head", "mastermind", "--manifest",
+         str(directory / "vendor/wyvern/wyvern-release.json")], timeout=600,
+        operation="configure the signed Wyvern link", failure_detail=wyvern_failure)
     for folder in (Path("/run/gryphon"), Path("/etc/exocortex/gryphon/clients/mastermind")):
         folder.mkdir(parents=True, exist_ok=True, mode=0o750)
         os.chown(folder, 0, grp.getgrnam("gryphon-clients").gr_gid if folder.name == "gryphon" else 10001)
@@ -313,20 +349,142 @@ def install(directory):
         print("Neptune remains unconfigured: enter the Mastermind setup code from Saturn in Settings > Backup.")
 
 
+class ServitorConnection(http.client.HTTPConnection):
+    def connect(self):
+        info = os.lstat(UPDATER_SOCKET)
+        if not stat.S_ISSOCK(info.st_mode) or info.st_uid != 0:
+            raise ValueError("The local Servitor socket is invalid")
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(UPDATER_SOCKET)
+
+
+def servitor_request(token, method, route, expected, *, document=None, stream=None, size=None):
+    headers = {"X-Servitor-Token": token}
+    body = None
+    if document is not None:
+        body = json.dumps(document).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if stream is not None:
+        body = stream
+        headers.update({"Content-Type": "application/zip", "Content-Length": str(size)})
+    connection = ServitorConnection("updater.local", timeout=60)
+    try:
+        connection.request(method, route, body, headers)
+        with connection.getresponse() as response:
+            if response.status != expected:
+                raise ValueError(f"Servitor rejected {method} {route} (HTTP {response.status})")
+            raw = response.read(65537)
+            if len(raw) > 65536:
+                raise ValueError("Servitor recovery metadata exceeded its limit")
+            if expected == 204:
+                return None
+            result = json.loads(raw)
+            if isinstance(result, dict):
+                return result
+    except (OSError, http.client.HTTPException) as error:
+        raise ValueError("Servitor recovery connection was interrupted") from error
+    finally:
+        connection.close()
+    raise ValueError("Servitor returned invalid recovery metadata")
+
+
+def read_saved_copy(fd, size):
+    deadline = time.monotonic() + 3600
+    remaining = size
+    while True:
+        timeout = min(60, deadline - time.monotonic())
+        if timeout <= 0 or not select.select([fd], [], [], timeout)[0]:
+            raise ValueError("Timed out reading the saved ZIP")
+        chunk = os.read(fd, min(remaining or 1, 1024**2))
+        if not chunk:
+            if remaining:
+                raise ValueError("Saved ZIP ended before the declared size")
+            return
+        if not remaining:
+            raise ValueError("Saved ZIP exceeds the declared size")
+        remaining -= len(chunk)
+        yield chunk
+
+
+def recover(directory, job_id, size, source):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", job_id or ""):
+        raise ValueError("Select the exact Servitor job ID")
+    # Recovery uses the original job's digest and the daemon's active spool budget.
+    # It can run while the interrupted deployment's own settings are unavailable.
+    if size is None or not 0 < size <= MAX_RECOVERY_BYTES:
+        raise ValueError("The saved ZIP size exceeds the Servitor recovery limit")
+    if source.isatty():
+        raise ValueError("Stream the saved ZIP as binary input")
+    secret = regular(directory/"secrets/core/updater_token", 512)
+    if not re.fullmatch(rb"[A-Za-z0-9_-]{32,128}", secret):
+        raise ValueError("The own-head Servitor credential is invalid")
+    token = secret.decode("ascii")
+
+    job_path = "/v1/jobs/" + job_id
+    job = servitor_request(token, "GET", job_path, 200)
+    if (job.get("id") != job_id or job.get("head_id") != "mastermind" or job.get("service") != "mastermind"
+            or job.get("state") not in ("FAILED", "ROLLBACK_FAILED") or job.get("mutation_started") is not True
+            or job.get("rollback_available") is not True or job.get("backup_filename") != "mastermind-backup.zip"):
+        raise ValueError("This Mastermind job does not accept a saved ZIP for recovery")
+    request_id, digest = job.get("request_id"), job.get("backup_sha256")
+    if (not isinstance(request_id, str) or not re.fullmatch(r"[a-f0-9]{32}", request_id)
+            or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+        raise ValueError("The recovery job has no verified saved ZIP identity")
+
+    root = "/v1/heads/mastermind/backup-spools"
+    created = servitor_request(token, "POST", root, 201, document={
+        "request_id": request_id, "filename": "mastermind-backup.zip", "size": size, "sha256": digest,
+    })
+    spool = created.get("spool_id")
+    if not isinstance(spool, str) or not re.fullmatch(r"[a-f0-9]{32}", spool):
+        raise ValueError("Servitor returned an invalid recovery spool ID")
+    route = root + "/" + spool
+    handed_off = False
+    try:
+        servitor_request(token, "PUT", route + "/content", 204, stream=read_saved_copy(source.fileno(), size), size=size)
+        sealed = servitor_request(token, "POST", route + "/seal", 200)
+        if sealed.get("state") != "SEALED" or sealed.get("sha256") != digest or sealed.get("size") != size:
+            raise ValueError("Servitor did not seal the original saved ZIP")
+        try:
+            accepted = servitor_request(token, "POST", "/v2/jobs/" + job_id + "/rollback-saved-spool", 202,
+                                       document={"spool_id": spool, "operator_saved": True})
+            if (accepted.get("id"), accepted.get("request_id"), accepted.get("state")) != (job_id, request_id, "ROLLING_BACK"):
+                raise ValueError("Unexpected recovery acknowledgement")
+            handed_off = True
+        except ValueError as error:
+            raise ValueError("Recovery outcome unknown. Inspect the same job in sudo servitor jobs before retrying.") from error
+    finally:
+        if not handed_off:
+            try:
+                servitor_request(token, "DELETE", route, 204)
+            except ValueError:
+                pass  # A claimed spool is owned by the recovery job. Unclaimed spools expire.
+    return {"job_id": job_id, "request_id": request_id, "state": "ROLLING_BACK", "sha256": digest}
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("prepare", "install", "status", "doctor"), nargs="?", default="install")
+    parser.add_argument("action", choices=("prepare", "install", "status", "doctor", "recover"), nargs="?", default="install")
     parser.add_argument("--directory", type=Path, default=ROOT)
+    parser.add_argument("--job")
+    parser.add_argument("--archive-size", type=int)
+    parser.add_argument("--confirm-saved", action="store_true")
     args = parser.parse_args()
     if sys.platform != "linux" or os.geteuid() != 0:
         raise ValueError("This installer requires root on Linux")
     if args.action == "prepare":
         prepare(args.directory)
-    elif args.action == "install":
+    elif args.action in ("install", "recover"):
         import fcntl
+        if args.action == "recover" and not args.confirm_saved:
+            parser.error("recover requires --confirm-saved to replace current data with the original ZIP")
         with Path("/run/lock/mastermind-install.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            install(args.directory)
+            if args.action == "install":
+                install(args.directory)
+            else:
+                print(json.dumps(recover(args.directory, args.job, args.archive_size, sys.stdin.buffer)))
     elif args.action == "status":
         print(compose(args.directory, "ps", "--format", "json", capture=True))
     else:

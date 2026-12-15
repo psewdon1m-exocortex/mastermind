@@ -243,17 +243,8 @@ def create_admin_app(service):
         return {**replication_state(service), "agent": await service.neptune.control("status")}
 
     @app.post("/v1/replication/reconcile")
-    async def reconcile():
-        service.data_ready()
-        accepted = {}
-        for kind in ("archive", "mirror"):
-            try:
-                await service.neptune.control(kind)
-                accepted[kind] = {"accepted": True}
-            except DomainError as error:
-                accepted[kind] = {"accepted": False, "code": error.code}
-        service.audit.emit("admin.replication", actor="local_admin", context={"accepted": accepted})
-        return accepted
+    def reconcile():
+        raise DomainError("SCHEDULE_REQUIRED", "Configure automatic backup runs in Settings.", 403)
 
     @app.post("/v1/operations")
     async def create(request: Request):

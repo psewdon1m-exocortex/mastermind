@@ -131,7 +131,7 @@ def parser():
     vault.add_parser("validate")
     replication = commands.add_parser("replication").add_subparsers(dest="action", required=True)
     replication.add_parser("status")
-    replication.add_parser("reconcile", help="Start both independent Neptune pipelines and wait for their results")
+    replication.add_parser("reconcile", help="Legacy command. Configure automatic backup runs in Settings.")
     backup = commands.add_parser("backup").add_subparsers(dest="action", required=True).add_parser("create")
     backup.add_argument("--output", type=Path, help="Optional exclusive destination; otherwise return a staged archive retained for 24 hours")
     restore = commands.add_parser("restore").add_subparsers(dest="action", required=True)
@@ -187,20 +187,9 @@ def execute(args, config, client):
         if not re.fullmatch(r"[a-f0-9]{32}", args.id):
             raise DomainError("INVALID_REQUEST", "Invalid operation ID.", 422)
         return client.call("GET", "/operations/"+args.id), 0
-    if args.action == "status":
-        return client.call("GET", "/replication/status"), 0
-    accepted = client.call("POST", "/replication/reconcile", data={})
-    print(json.dumps({"accepted": accepted}), file=sys.stderr)
-    deadline = time.monotonic()+900
-    while True:
-        report = client.call("GET", "/replication/status")
-        agent = report["agent"]
-        if not agent["active"] and not agent["mirror_active"]:
-            success = all(item["accepted"] for item in accepted.values()) and agent["latest_run_state"] == agent["mirror"]["state"] == "complete"
-            return {**report, "accepted": accepted, "completed": success}, 0 if success else 1
-        if time.monotonic() > deadline:
-            raise DomainError("OPERATION_PENDING", "Replication continues in Neptune; inspect replication status.", 503)
-        time.sleep(1)
+    if args.action == "reconcile":
+        raise DomainError("SCHEDULE_REQUIRED", "Configure automatic backup runs in Settings.", 403)
+    return client.call("GET", "/replication/status"), 0
 
 
 def main(argv=None):

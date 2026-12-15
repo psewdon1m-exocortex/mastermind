@@ -60,6 +60,8 @@ jobs:
           python scripts/qualify_vault_archive.py
       - name: Verify both public Shared presentations in Chromium
         run: python scripts/qualify_public_shared.py
+      - name: Verify update status recovery in Chromium
+        run: node scripts/probe_group_updates.cjs
       - name: Scan the exact verified image identities
         if: github.event_name == 'workflow_dispatch' && inputs.scan_images
         run: |

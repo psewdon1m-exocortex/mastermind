@@ -4,13 +4,10 @@ GitHub release HTTP is controlled only inside that host. Real signature checks,
 Docker registry pulls, systemd/Updater and related service APIs remain enabled.
 This script neither publishes a release nor changes workstation trust or DNS.
 """
+import argparse
 import datetime
 import ipaddress
-import json
-import os
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 from cryptography import x509
@@ -29,6 +26,10 @@ def private(path, value):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--published-servitor", action="store_true",
+                        help="Prepare the transport and Mastermind signer for the published host helpers")
+    args = parser.parse_args()
     FIXTURE.mkdir(parents=True, exist_ok=True, mode=0o700)
     key_path = FIXTURE/"transport-ca.key"
     if not key_path.exists():
@@ -50,7 +51,8 @@ def main():
                   ("github.com", "api.github.com", "mastermind.qualification.test")]+[x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
                 .sign(key, hashes.SHA256()))
         (FIXTURE/"transport.crt").write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
-    for service in ("mastermind", "updater", "neptune"):
+    services = ("mastermind",) if args.published_servitor else ("mastermind", "updater", "neptune")
+    for service in services:
         path = FIXTURE/(service+"-signing.key")
         if not path.exists():
             key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
@@ -58,6 +60,13 @@ def main():
             (FIXTURE/(service+".pem")).write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
     (FIXTURE/"combined-ca.crt").write_bytes((FIXTURE/"transport-ca.crt").read_bytes()+(ROOT/".local/integration/ca.crt").read_bytes())
     private(FIXTURE/"kernel.token", (ROOT/".local/integration/kernel.token").read_bytes())
+    if not args.published_servitor:
+        stage_legacy_installer()
+    (FIXTURE/"README.txt").write_text("Private local qualification transport and signing materials. Use only inside the disposable qualification host.\n")
+    print("Prepared the private qualification transport and Mastermind signing identity")
+
+
+def stage_legacy_installer():
     vendor = FIXTURE/"updater"
     for relative in ("install.sh", "systemd/updater.service", "release-trust/gryphon.pem"):
         destination = vendor/relative
@@ -66,8 +75,6 @@ def main():
     shutil.copyfile(ROOT/".local/services/updater/updater", vendor/"updater-linux-amd64")
     for service in ("updater", "neptune"):
         shutil.copyfile(FIXTURE/(service+".pem"), vendor/"release-trust"/(service+".pem"))
-    (FIXTURE/"README.txt").write_text("Private local qualification transport/signers; never install this CA on a real host or publish these keys.\n")
-    print("Prepared private host qualification transport and signed-candidate identities; no secrets printed")
 
 
 if __name__ == "__main__":

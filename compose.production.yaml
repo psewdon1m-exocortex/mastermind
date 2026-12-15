@@ -86,7 +86,7 @@ services:
     - /etc/exocortex/gryphon/clients/mastermind:/run/gryphon-link:ro
     tmpfs:
     - /tmp:rw,nosuid,nodev,size=64m,mode=1777
-    - /run/mastermind-update:rw,nosuid,nodev,noexec,size=1g,uid=10001,gid=10001,mode=0700
+    - /run/mastermind-update:rw,nosuid,nodev,noexec,size=1536m,uid=10001,gid=10001,mode=0700
     cap_drop:
     - ALL
     security_opt:
