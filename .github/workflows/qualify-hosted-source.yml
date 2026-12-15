@@ -169,6 +169,7 @@ jobs:
             git show "$GITHUB_SHA:scripts/integration/$script.py" > "$RUNNER_TEMP/$script.py"
           done
           git show "$GITHUB_SHA:scripts/probe_host_native.cjs" > .local/hosted-probe-native.cjs
+          git show "$GITHUB_SHA:scripts/probe_host_enrollment.cjs" > .local/hosted-probe-enrollment.cjs
           options=()
           if [[ "$PRODUCER_PROBE" == true ]]; then
             options+=(--producers-only)

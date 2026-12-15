@@ -213,7 +213,7 @@ def exercise_profiles(saturn, output, installed):
             code.write_text(json.dumps({"code": enrollment["code"]}), encoding="utf-8")
             code.chmod(0o600)
             try:
-                log = run("node", "scripts/probe_host_enrollment.cjs", "--profile=" + profile, timeout=630)
+                log = run("node", ".local/hosted-probe-enrollment.cjs", "--profile=" + profile, timeout=630)
             finally:
                 code.unlink(missing_ok=True)
             report = Path("artifacts/host-enrollment." + profile + ".json")
