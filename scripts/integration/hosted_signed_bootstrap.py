@@ -598,6 +598,18 @@ def main():
                                  original_copy=recovered_copy)
                     (args.output / "large-recovery.json").write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
 
+            if exact:
+                for name in ("probe_scheduled_backup.py", "probe_host_access_key.py"):
+                    source = Path(__file__).with_name(name)
+                    run("docker", "cp", str(source), f"{HOST}:{FIXTURE_ORIGIN}/{name}")
+                access = json.loads(run("docker", "exec", HOST, "python3",
+                                        FIXTURE_ORIGIN + "/probe_host_access_key.py", installed["manifest_sha256"],
+                                        timeout=110))
+                access.update(revision=installed["revision"], manifest_sha256=installed["manifest_sha256"],
+                              components=installed["components"])
+                (args.output / "exact-access-key.json").write_text(json.dumps(access, indent=2) + "\n",
+                                                                 encoding="utf-8")
+
 
 if __name__ == "__main__":
     main()
