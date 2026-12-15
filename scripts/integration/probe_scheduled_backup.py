@@ -1,0 +1,162 @@
+"""A scheduled archive and mirror test for the disposable signed qualification host."""
+import hashlib
+import http.client
+import json
+import os
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import UTC, datetime, timedelta
+from http.cookies import SimpleCookie
+from pathlib import Path
+from urllib.parse import urlencode
+from uuid import uuid4
+
+ROOT = Path("/opt/exocortex/mastermind")
+REGISTRY = Path("/var/lib/neptune/projects.json")
+BACKUP_UNIT = "servitor-backup.service"
+ORIGIN = "https://mastermind.qualification.test"
+NOTE = "Scheduled qualification café.md"
+CONTENT = "# Scheduled qualification\n\nA signed archive and a scoped mirror from the same generation.\n"
+BASENAME = "root/mastermind/" + NOTE
+
+
+def core(method, route, *, headers=None, value=None):
+    connection = http.client.HTTPConnection("127.0.0.1", 18390, timeout=35)
+    try:
+        body = None if value is None else json.dumps(value)
+        combined = {"Host": "mastermind.qualification.test", "Origin": ORIGIN, **(headers or {})}
+        if body is not None:
+            combined["Content-Type"] = "application/json"
+        connection.request(method, route, body, combined)
+        response = connection.getresponse()
+        data = response.read(256 * 1024 + 1)
+        if len(data) > 256 * 1024:
+            raise ValueError("The fixture expected a bounded response")
+        return response.status, response.getheaders(), data
+    finally:
+        connection.close()
+
+
+def decode(response, expected):
+    status, _, body = response
+    if status != expected:
+        raise ValueError(f"Core contract returned HTTP {status}, expected {expected}")
+    return json.loads(body)
+
+
+def owner_session():
+    response = core("POST", "/api/auth/login", value={
+        "access_key": (ROOT / "secrets/core/bootstrap_access_key").read_text(encoding="utf-8"),
+    })
+    login = decode(response, 200)
+    cookies = SimpleCookie()
+    for name, value in response[1]:
+        if name.lower() == "set-cookie":
+            cookies.load(value)
+    if not cookies:
+        raise ValueError("Owner settings login did not return its cookies")
+    return {"Cookie": "; ".join(name + "=" + item.value for name, item in cookies.items()),
+            "X-CSRF-Token": login["csrf"]}
+
+def state():
+    return json.loads(subprocess.check_output(
+        ["docker", "exec", "mastermind-core-1", "mastermind", "replication", "status"], timeout=35))
+
+
+def wait_for(accept, timeout=150):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            current = state()
+        except subprocess.CalledProcessError:
+            time.sleep(2)
+            continue
+        if accept(current):
+            return current
+        time.sleep(2)
+    raise ValueError("The scheduled backup fixture reached its deadline")
+
+
+def set_due(projects, pipeline, revision, now):
+    if len(projects) != 1 or projects[0]["projectId"] != "mastermind":
+        raise ValueError("The worker registry must hold only this fixture project")
+    project = projects[0]
+    if project["controlRevision"] != revision or project["policyPaused"] or project.get("unlinking"):
+        raise ValueError("A different or paused backup policy became current")
+    side = {"archive": project, "mirror": project["mirror"]}[pipeline]
+    if not side["enabled"] or datetime.fromisoformat(side["nextRunAt"]) <= now:
+        raise ValueError("The fixture expected an enabled scheduled future execution")
+    side["nextRunAt"] = (now - timedelta(seconds=5)).isoformat()
+
+
+def qualify_due(pipeline, revision):
+    # Replay a due timestamp only in this owned fixture. The signed worker still
+    # performs the actual timer, snapshot, transfer and receipt paths.
+    subprocess.run(["systemctl", "stop", BACKUP_UNIT], check=True, timeout=35)
+    try:
+        before = REGISTRY.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > 1024**2:
+            raise ValueError("Unexpected test worker registry")
+        projects = json.loads(REGISTRY.read_bytes())
+        set_due(projects, pipeline, revision, datetime.now(UTC))
+        fd, temporary = tempfile.mkstemp(prefix=".owned-qualification-", dir=REGISTRY.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as draft:
+                os.fchown(draft.fileno(), before.st_uid, before.st_gid)
+                os.fchmod(draft.fileno(), stat.S_IMODE(before.st_mode))
+                json.dump(projects, draft)
+                draft.flush()
+                os.fsync(draft.fileno())
+            os.replace(temporary, REGISTRY)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+    finally:
+        subprocess.run(["systemctl", "start", BACKUP_UNIT], check=True, timeout=35)
+
+
+def main(manifest_sha256):
+    if socket.gethostname() != "mastermind-qualification-host" or os.geteuid() != 0:
+        raise ValueError("Scheduled Backup qualification requires the owned disposable host")
+    if hashlib.sha256((ROOT / "mastermind-release.json").read_bytes()).hexdigest() != manifest_sha256:
+        raise ValueError("The installed signed group differs from the test receipt")
+    owner = owner_session()
+    decode(core("POST", "/api/notes", headers=owner, value={"path": NOTE, "text": CONTENT}), 200)
+    before = state()
+    path = "/api/owner/neptune/policy"
+    profile = decode(core("GET", path, headers=owner), 200)
+    assert profile["schema"] == "exocortex.backup.policy.v1" and profile["archive"].get("available", True) and profile["mirror"]
+    requested = decode(core("PUT", path, headers=owner, value={"kind": "schedule-all", "enabled": True,
+                       "intervalHours": 1, "expectedRevision": profile["revision"], "requestId": str(uuid4())}), 200)
+    revision = requested["revision"]
+    observed = wait_for(lambda present: present["agent"]["project"]["applied_revision"] == revision)
+    project = observed["agent"]["project"]
+    assert project["enabled"] and project["mirror"]["enabled"] and project["interval_hours"] == 1
+    assert project["mirror"]["interval_minutes"] == 60 and not project["policy_paused"]
+    generation = before["generation"]
+    receipts = {}
+    for pipeline in ("archive", "mirror"):
+        qualify_due(pipeline, revision)
+        report = wait_for(lambda value, role=pipeline: (value[role]["verified_generation"] or 0) >= generation)
+        receipt = report[pipeline]
+        assert receipt["last_success_at"] and receipt != before[pipeline]
+        receipts[pipeline] = receipt
+    target = "/api/owner/resources/content?" + urlencode({"path": BASENAME})
+    encoded = CONTENT.encode()
+    status, headers, body = core("GET", target, headers=owner)
+    content_headers = {key.lower(): value for key, value in headers}
+    assert status == 200 and body == encoded and int(content_headers["content-length"]) == len(encoded)
+    status, headers, part = core("GET", target, headers={**owner, "Range": "bytes=3-9"})
+    range_headers = {key.lower(): value for key, value in headers}
+    assert status == 206 and range_headers["content-range"] == f"bytes 3-9/{len(encoded)}" and part == encoded[3:10]
+    assert core("GET", target)[0] == 401
+    print(json.dumps({"status": "PASS", "fixture": "controlled due timestamps in the disposable worker",
+                      "policy_revision": revision, "receipts": receipts, "reader_sha256": hashlib.sha256(body).hexdigest(),
+                      "range_status": status, "anonymous_status": 401}, indent=2))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

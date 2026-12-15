@@ -286,6 +286,7 @@ def main():
     parser.add_argument("--fault-recovery", action="store_true", help="Restore the original operator copy after interrupting an owned update")
     parser.add_argument("--spool-transport", action="store_true", help="Exercise scoped signed Servitor backup spool transport")
     parser.add_argument("--large-handoff", action="store_true", help="Qualify a 350 MiB saved-copy round trip using the explicit large profile")
+    parser.add_argument("--scheduled-pipelines", action="store_true", help="Verify scheduled archive and mirror receipts and scoped Saturn reading")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("The hosted bootstrap probe requires a disposable GitHub-hosted runner")
@@ -293,8 +294,8 @@ def main():
         parser.error("Select either signed installation or isolated producer diagnostics")
     if args.spool_transport and not args.install:
         parser.error("Spool transport needs a registered signed host")
-    if (args.lifecycle or args.fault_recovery or args.large_handoff) and not (args.install and args.profiles):
-        parser.error("Signed update exercises need installed host ingress and profiles")
+    if (args.lifecycle or args.fault_recovery or args.large_handoff or args.scheduled_pipelines) and not (args.install and args.profiles):
+        parser.error("Signed lifecycle exercises need installed host ingress and profiles")
     root = Path.cwd()
     if run("git", "rev-parse", "HEAD").strip() != args.revision:
         parser.error("The test source differs from the requested revision")
@@ -369,6 +370,18 @@ def main():
                 from hosted_install_repair import verify_repair
                 verify_repair(args.output, installed)
             exercise_profiles(saturn, args.output, installed)
+            if args.scheduled_pipelines:
+                script = Path(__file__).with_name("probe_scheduled_backup.py")
+                target = FIXTURE_ORIGIN + "/probe_scheduled_backup.py"
+                run("docker", "cp", str(script), f"{HOST}:{target}")
+                scheduled = run("docker", "exec", HOST, "python3", target, installed["manifest_sha256"], timeout=630)
+                receipt = json.loads(scheduled)
+                if receipt["status"] != "PASS":
+                    raise ValueError("Signed scheduled archive and mirror did not complete")
+                (args.output / "scheduled-pipelines.log").write_text(scheduled, encoding="utf-8")
+                receipt.update(revision=installed["revision"], manifest_sha256=installed["manifest_sha256"],
+                               components=installed["components"])
+                (args.output / "scheduled-pipelines.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
             large_sample = None
             if args.large_handoff:
                 from hosted_large_handoff import seed_large_handoff
