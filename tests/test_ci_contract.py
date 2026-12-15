@@ -43,6 +43,65 @@ def test_plain_validation_cannot_publish_and_actions_match_immutable_lock():
                 assert digest == lock[action]["sha"]
 
 
+def test_candidate_workflow_uses_the_same_read_only_ci_before_registry_write():
+    def read(name):
+        return yaml.load((ROOT / (".github/workflows/" + name + ".yml")).read_text(), Loader=yaml.BaseLoader)
+
+    ci, workflow = read("ci"), read("candidate")
+    assert workflow["on"] == {"push": {"tags": ["mastermind-candidate-v*"]}}
+    assert "mastermind-candidate-v*" not in ci["on"]["push"]["tags"]
+    jobs = workflow["jobs"]
+    assert jobs["verify"]["uses"] == "./.github/workflows/ci.yml"
+    assert jobs["verify"]["with"] == {"release_candidate": "true"}
+    assert jobs["verify"]["permissions"] == {"contents": "read", "attestations": "read"}
+    assert jobs["registry"]["needs"] == "verify"
+    assert jobs["registry"]["permissions"] == {"contents": "read", "packages": "write"}
+    assert "secrets." not in json.dumps(workflow)
+    assert sum("GHCR_TOKEN" in step.get("env", {}) for step in jobs["registry"]["steps"]) == 1
+    assert any(step.get("with", {}).get("artifact-ids") == "${{ needs.verify.outputs.images }}"
+               for step in jobs["registry"]["steps"])
+    steps = ci["jobs"]["verify"]["steps"]
+    for command in ("release_images.py export", "hosted_native_regression.py"):
+        assert any(command in step.get("run", "") and step.get("if") == "inputs.release_candidate" for step in steps)
+    lock = json.loads((ROOT / ".github/actions.lock.json").read_text("utf-8"))
+    for step in jobs["registry"]["steps"]:
+        if "uses" in step:
+            action, digest = step["uses"].split("@")
+            assert digest == lock[action]["sha"]
+
+
+def test_candidate_tag_binds_exact_committed_version_and_source():
+    ci, images = load("ci"), load("release_images")
+    revision = "b" * 40
+    tag = images.candidate_tag("0.1.0", revision)
+    assert ci.validate_ref("refs/tags/" + tag, "0.1.0", revision) == "release-candidate"
+    for tag_revision, version in (("c" * 40, "0.1.0"), (revision, "0.1.1")):
+        with pytest.raises(ValueError):
+            ci.validate_ref("refs/tags/" + tag, version, tag_revision)
+
+
+def test_stable_promotion_requires_the_selected_hosted_receipt():
+    images = load("release_images")
+    revision, repository = "b" * 40, "example/mastermind"
+    tag = images.candidate_tag("0.1.0", revision)
+    run = {"event": "push", "conclusion": "success", "path": images.WORKFLOW, "head_sha": revision,
+           "head_branch": tag, "id": 4, "run_attempt": 2}
+    assert images.find_run([{**run, "head_branch": "main"}, {**run, "event": "workflow_dispatch"}, run],
+                           revision, tag) == (4, 2)
+    with pytest.raises(ValueError):
+        images.find_run([{**run, "conclusion": "failure"}], revision, tag)
+    qualification = {"components": {"core": "image"}, "image_ids": {"core": "id"},
+                     **{key: {"sha256": "a" * 64} for key in ("ci", "native_runtime", "supply_chain")}}
+    receipt = {"schema": images.SCHEMA, "status": "PASS", "workflow": images.WORKFLOW, "repository": repository,
+               "revision": revision, "tag": tag, "run_id": 4, "run_attempt": 2,
+               "image_ids": qualification["image_ids"], "components": qualification["components"],
+               **dict.fromkeys(("ci_sha256", "native_sha256", "supply_chain_sha256"), "a" * 64)}
+    images.verify_receipt(receipt, qualification, revision, repository, "0.1.0", 4, 2)
+    for change in ({"run_attempt": 1}, {"image_ids": {}}, {"components": {}}, {"native_sha256": "e" * 64}):
+        with pytest.raises(ValueError):
+            images.verify_receipt({**receipt, **change}, qualification, revision, repository, "0.1.0", 4, 2)
+
+
 @pytest.mark.parametrize("component", ["bridge", "weaver"])
 def test_component_build_is_read_only_and_only_its_tag_can_publish_verified_artifacts(component):
     body = (ROOT / f".github/workflows/{component}.yml").read_text("utf-8")

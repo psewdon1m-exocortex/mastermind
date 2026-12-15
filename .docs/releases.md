@@ -1,6 +1,6 @@
 # Releases and updates
 
-The candidate numeric version is `0.1.0`; earlier `0.0.x` versions are unpublished local qualification fixtures. Branch pushes, a plain validation tag such as `v0.1.0`, and the protected deployable tag `mastermind-v0.1.0` are distinct workflows. Only the exact service-qualified tag may publish a deployable service release. Build service artifacts once, test them, sign those same bytes and promote the immutable digests.
+The candidate numeric version is `0.1.0`. Earlier `0.0.x` versions are unpublished local qualification fixtures. GitHub Actions builds and tests the release images on `mastermind-candidate-v0.1.0-<commit-prefix>`. The protected tag `mastermind-v0.1.0` promotes the qualified immutable digests. Branch pushes and plain `v*` tags run ordinary CI.
 
 ## Standalone components
 
@@ -103,12 +103,23 @@ The release compatibility floor begins with stable 0.1.0. It qualifies a clean i
 
 ## Protected promotion workflow
 
-GitHub Verify builds with the verified published Bridge and Weaver component pins.
-Dispatch `ci.yml` with `scan_images` enabled to scan the same three image IDs on
-the hosted runner. Retain the CI report and scanner output together. Publication
-also requires a qualified host and the same immutable images in the registry.
+Push `mastermind-candidate-v<version>-<first 12 characters of the commit SHA>`
+for a commit on `main`. The candidate workflow calls the same read-only Verify
+job with the published Bridge and Weaver pins. The job also runs the supply-chain
+and bounded native checks on the exact three build outputs. It exports those
+images as an OCI archive. A fresh job opens the digest-checked artifact, verifies
+the archive hash and three Linux amd64 identities, and pushes the tested bytes to
+GHCR using `GITHUB_TOKEN`. It records the three immutable references and the
+hashes of the original CI, native and scanner reports. GHCR initially creates
+new packages as private. Before stable promotion, make the Core, Runtime and
+Worker packages publicly readable so the anonymous installer can pull them.
 
-`.github/workflows/release.yml` runs only for `mastermind-v*`. The GitHub-hosted Linux preflight has read access to repository contents and packages. Native and real-host qualification finishes before the release tag is pushed. Host tests include the installer's `mastermind doctor` entry point, the signed backup worker's selected profiles, a group update and rollback.
+`.github/workflows/release.yml` runs only for `mastermind-v*`. Its preflight
+loads the successful candidate workflow receipt for the same commit and compares
+the image references and report hashes with the final qualification. Before the
+stable tag is pushed, complete real-host qualification with those registry
+digests. Host tests include `mastermind doctor`, the signed backup worker's
+selected profiles, a group update and rollback.
 
 Scan the completed local qualification directory for secrets before export. Give the build its own empty directory and put just the transport Dockerfile and the packed archive there. Set `REPOSITORY_ROOT` to the checkout, `REVISION` to the qualified commit and `CANDIDATE_DIR` to the evidence directory. Run these commands from the build directory.
 
@@ -127,7 +138,7 @@ Preflight verifies the package's visibility, the exact registry digest, the sour
 
 The owner connected the GitHub repository on 2026-09-16 and authorized the source and CI migration as a scoped Part 07 decision, recorded in [acceptance decisions](acceptance-decisions.md). Ordinary pushes to `main` trigger `Verify`. Release promotion requires a qualified `mastermind-v*` tag.
 
-The candidate directory contains `qualification.json`, `payload/` and the original hashed evidence. The payload has exactly the eight public assets declared in `scripts/release_candidate.py`: the unsigned manifest, Compose archive, pinned public key, bootstrap, three CycloneDX SBOMs and image provenance. A `mastermind.release-qualification.v1` record binds `revision`, `manifest_sha256`, all three registry `components`, local tested `image_ids`, an `assets` name-to-SHA256 map and `{path, sha256}` references named `ci`, `native_runtime`, `supply_chain`, `known_problems`, and `pre_push`. Its `checks` map must contain every profile check in that script, each referencing an executed `mastermind.verification.v1` record with exact source/manifest/components, command/exit status and hashes of its `raw_evidence`. Paths are relative to the candidate directory; links, escapes, stale bytes, incomplete native regressions and missing logs are rejected.
+The candidate directory contains `qualification.json`, `payload/` and the original hashed evidence. The payload has exactly the eight public assets declared in `scripts/release_candidate.py`, including the unsigned manifest, Compose archive, pinned public key, bootstrap, three CycloneDX SBOMs and image provenance. A `mastermind.release-qualification.v1` record binds `revision`, `manifest_sha256`, all three registry `components`, tested `image_ids`, an `assets` name-to-SHA256 map and `{path, sha256}` references named `ci`, `native_runtime`, `supply_chain`, `known_problems`, and `pre_push`. Its `checks` map must contain every required profile check in that script, each referencing an executed `mastermind.verification.v1` record with exact source, manifest, components, command, exit status and hashes of its `raw_evidence`. Paths are relative to the candidate directory. Links, escapes, stale bytes, incomplete native regressions and missing logs are rejected.
 
 `provenance.json` uses `mastermind.image-provenance.v1` and binds `revision`, `manifest_sha256`, `components`, `image_ids`, and `ci_sha256`. The three public SBOMs must be the scanner's exact outputs. Run a fresh scan for every candidate. Preflight checks the raw High/Critical counts, the published producer manifests and the immutable central policy revision.
 

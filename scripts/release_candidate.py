@@ -132,14 +132,9 @@ def require_first_stable(tag, read_page):
     raise ValueError("Mastermind release history exceeds the verified page limit")
 
 
-def validate_results(record, candidate, revision, manifest_digest, components, *, first_stable=False):
-    require(record.get("schema") == "mastermind.release-qualification.v1" and record.get("revision") == revision and
-            record.get("manifest_sha256") == manifest_digest and record.get("components") == components,
-            "Qualification belongs to another source or artifact set")
-    identities = record.get("image_ids", {})
+def validate_ci(ci, ci_path, candidate, revision, identities):
     require(set(identities) == COMPONENTS and all(re.fullmatch(r"sha256:[a-f0-9]{64}", v) for v in identities.values()),
             "Complete tested image identities are required")
-    ci, ci_path = referenced(candidate, record.get("ci"))
     require(ci.get("schema") == "mastermind.ci.v1" and ci.get("revision") == revision and
             ci.get("status") == "PASS" and ci.get("images") == identities, "Full exact-image CI did not pass")
     steps = ci.get("steps", [])
@@ -154,6 +149,45 @@ def validate_results(record, candidate, revision, manifest_digest, components, *
         require(re.fullmatch(r"[a-z0-9_-]+", name), "Invalid CI log name")
         log = evidence_file(candidate, (ci_path.parent / (name + ".log")).relative_to(candidate).as_posix())
         require(digest(log) == step.get("log_sha256"), "Executed CI log changed")
+    return names
+
+
+def validate_native(soak, revision, identities):
+    require(soak.get("schema") == "mastermind.native-runtime-regression.v1" and
+            soak.get("revision") == revision and soak.get("status") == "PASS" and
+            0 < soak.get("elapsed_ms", 0) <= 900_000 and soak.get("checkpoints", 0) >= 6 and
+            soak.get("frames", 0) > 0 and soak.get("connections", 0) >= 3 and
+            soak.get("coordinated_mutations", 0) >= 2 and soak.get("portable_exports", 0) >= 1 and
+            soak.get("export_bytes", 0) >= 350 * 1024**2 and
+            soak.get("content_preserved") is True and soak.get("single_copy_markers") is True and soak.get("activity_delivered") is True and
+            soak.get("long_duration_stability") == "NOT_TESTED_BY_OWNER_DECISION",
+            "Complete bounded native regression and explicit long-duration exclusion are required")
+    containers = soak.get("containers", [])
+    require(len(containers) == 2 and {item.get("name") for item in containers} == {"core", "runtime"} and
+            all(item.get("image") == identities[item["name"]] and item.get("oom") is False and
+                item.get("restarts") == 0 for item in containers), "Native regression used different images or had a container failure")
+
+
+def validate_supply_chain(security, security_path, candidate, identities):
+    require(security.get("schema") == "mastermind.supply-chain.v1" and security.get("status") == "PASS" and
+            security.get("images") == identities and set(security.get("reports", {})) == COMPONENTS,
+            "Unresolved supply-chain findings block release signing")
+    for component, report in security["reports"].items():
+        require(report.get("image_id") == identities[component] and
+                all(report.get("severities", {}).get(level, 0) == 0 for level in ("High", "Critical")),
+                "High/Critical findings require remediation and a fresh scan")
+        for suffix in (".syft.json", ".cdx.json", ".vulnerabilities.json"):
+            path = evidence_file(candidate, (security_path.parent / (component + suffix)).relative_to(candidate).as_posix())
+            require(digest(path) == report.get("files", {}).get(suffix), "Security report changed")
+
+
+def validate_results(record, candidate, revision, manifest_digest, components, *, first_stable=False):
+    require(record.get("schema") == "mastermind.release-qualification.v1" and record.get("revision") == revision and
+            record.get("manifest_sha256") == manifest_digest and record.get("components") == components,
+            "Qualification belongs to another source or artifact set")
+    identities = record.get("image_ids", {})
+    ci, ci_path = referenced(candidate, record.get("ci"))
+    validate_ci(ci, ci_path, candidate, revision, identities)
     expected_checks = CHECKS - {"oldest_supported_update"} if first_stable else CHECKS
     require(set(record.get("checks", {})) == expected_checks, "Complete profile qualification is required")
     for name, reference in record["checks"].items():
@@ -168,34 +202,13 @@ def validate_results(record, candidate, revision, manifest_digest, components, *
             path = evidence_file(candidate, raw.get("path"))
             require(digest(path) == raw.get("sha256"), name + ": original execution output changed")
     soak, _ = referenced(candidate, record.get("native_runtime"))
-    require(soak.get("schema") == "mastermind.native-runtime-regression.v1" and
-            soak.get("revision") == revision and soak.get("status") == "PASS" and
-            0 < soak.get("elapsed_ms", 0) <= 900_000 and soak.get("checkpoints", 0) >= 6 and
-            soak.get("frames", 0) > 0 and soak.get("connections", 0) >= 3 and
-            soak.get("coordinated_mutations", 0) >= 2 and soak.get("portable_exports", 0) >= 1 and
-            soak.get("export_bytes", 0) >= 350 * 1024**2 and
-            soak.get("content_preserved") is True and soak.get("single_copy_markers") is True and soak.get("activity_delivered") is True and
-            soak.get("long_duration_stability") == "NOT_TESTED_BY_OWNER_DECISION",
-            "Complete bounded native regression and explicit long-duration exclusion are required")
-    containers = soak.get("containers", [])
-    require(len(containers) == 2 and {item.get("name") for item in containers} == {"core", "runtime"} and
-            all(item.get("image") == identities[item["name"]] and item.get("oom") is False and
-                item.get("restarts") == 0 for item in containers), "Native regression used different images or had a container failure")
+    validate_native(soak, revision, identities)
     security, security_path = referenced(candidate, record.get("supply_chain"))
-    require(security.get("schema") == "mastermind.supply-chain.v1" and security.get("status") == "PASS" and
-            security.get("images") == identities and set(security.get("reports", {})) == COMPONENTS,
-            "Unresolved supply-chain findings block release signing")
-    for component, report in security["reports"].items():
-        require(report.get("image_id") == identities[component] and
-                all(report.get("severities", {}).get(level, 0) == 0 for level in ("High", "Critical")),
-                "High/Critical findings require remediation and a fresh scan")
-        for suffix in (".syft.json", ".cdx.json", ".vulnerabilities.json"):
-            path = evidence_file(candidate, (security_path.parent / (component + suffix)).relative_to(candidate).as_posix())
-            require(digest(path) == report.get("files", {}).get(suffix), "Security report changed")
+    validate_supply_chain(security, security_path, candidate, identities)
     return identities
 
 
-def prepare(candidate, output, central, revision, tag, repository):
+def prepare(candidate, output, central, revision, tag, repository, registry, run, attempt):
     require(re.fullmatch(r"[a-f0-9]{40}", revision), "Full candidate revision required")
     require(tag == "mastermind-v" + versions(ROOT) and tag != "mastermind-v0.0.0", "Exact service release tag required")
     require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository), "Exact repository required")
@@ -205,6 +218,9 @@ def prepare(candidate, output, central, revision, tag, repository):
         ["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT), "Clean immutable tagged source required")
     candidate = candidate.resolve()
     record = read_json(candidate / "qualification.json")
+    from release_images import verify_receipt
+
+    verify_receipt(read_json(registry), record, revision, repository, tag.removeprefix("mastermind-v"), run, attempt)
     payload = candidate / "payload"
     require(set(record.get("assets", {})) == ASSETS and
             {path.name for path in payload.iterdir()} == ASSETS, "Public candidate asset inventory must be exact")
@@ -271,6 +287,7 @@ def prepare(candidate, output, central, revision, tag, repository):
                "update_qualification": "first-stable" if first_stable else "supported-source",
                "native_runtime": record["native_runtime"]["sha256"], "supply_chain": record["supply_chain"]["sha256"],
                "known_problems": known_result, "candidate_assets": record["assets"]}
+    summary["hosted_image_run"] = {"id": run, "attempt": attempt, "receipt_sha256": digest(registry)}
     (output / "qualification-summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n")
     (output / "known-problems-pre-signing.json").write_text(json.dumps(known, indent=2) + "\n", encoding="utf-8", newline="\n")
     # Only public, individually checked outputs enter the GitHub job artifact.
@@ -290,13 +307,16 @@ def prepare(candidate, output, central, revision, tag, repository):
 
 def main():
     parser = argparse.ArgumentParser()
-    for name in ("candidate", "output", "central"):
+    for name in ("candidate", "output", "central", "registry"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("revision", "tag", "repository"):
         parser.add_argument("--" + name, required=True)
+    for name in ("run", "attempt"):
+        parser.add_argument("--" + name, type=int, required=True)
     args = parser.parse_args()
     try:
-        result = prepare(args.candidate, args.output, args.central, args.revision, args.tag, args.repository)
+        result = prepare(args.candidate, args.output, args.central, args.revision, args.tag, args.repository,
+                         args.registry, args.run, args.attempt)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         result = {"status": "FAIL", "reason": str(error)}
     print(json.dumps(result))

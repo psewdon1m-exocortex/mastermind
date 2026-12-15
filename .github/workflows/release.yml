@@ -20,6 +20,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -44,6 +45,18 @@ jobs:
           ref: ${{ steps.policy.outputs.revision }}
           path: .local/release-policy
           persist-credentials: false
+      - name: Resolve the successful candidate image run for the exact release commit
+        id: images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release_images.py resolve --revision "$RELEASE_REVISION" --tag "$RELEASE_TAG" --repository "$RELEASE_REPOSITORY"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.images.outputs.run }}
+          name: registry-${{ steps.images.outputs.attempt }}
+          path: ${{ runner.temp }}/mastermind-registry
+          digest-mismatch: error
       - name: Import the digest-pinned private qualification package
         env:
           QUALIFICATION_IMAGE: ${{ vars.MASTERMIND_QUALIFICATION_IMAGE }}
@@ -56,11 +69,14 @@ jobs:
       - name: Validate complete existing qualification before any secret access
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ steps.images.outputs.run }}
+          BUILD_ATTEMPT: ${{ steps.images.outputs.attempt }}
         run: |
           python scripts/release_candidate.py --candidate "$RUNNER_TEMP/mastermind-candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --output "$RUNNER_TEMP/mastermind-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --central .local/release-policy --revision "$RELEASE_REVISION" \
-            --tag "$RELEASE_TAG" --repository "$RELEASE_REPOSITORY"
+            --tag "$RELEASE_TAG" --repository "$RELEASE_REPOSITORY" \
+            --registry "$RUNNER_TEMP/mastermind-registry/registry.json" --run "$BUILD_RUN" --attempt "$BUILD_ATTEMPT"
       - name: Check the exact public artifact tree for secrets
         run: |
           docker run --rm --network none --read-only --cap-drop ALL \

@@ -35,6 +35,7 @@ Promotion uses the complete signed-host acceptance gate in Release qualified Mas
 ## Contents
 
 - [bridge.yml](./bridge.yml)
+- [candidate.yml](./candidate.yml)
 - [ci.yml](./ci.yml)
 - [qualify-hosted-source.yml](./qualify-hosted-source.yml)
 - [release.yml](./release.yml)

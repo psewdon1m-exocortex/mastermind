@@ -11,6 +11,15 @@ on:
     tags: ['v*']
     paths-ignore: *component-paths
   workflow_call:
+    inputs:
+      release_candidate:
+        type: boolean
+        default: false
+    outputs:
+      images:
+        value: ${{ jobs.verify.outputs.images }}
+      evidence:
+        value: ${{ jobs.verify.outputs.evidence }}
   workflow_dispatch:
     inputs:
       scan_images:
@@ -26,12 +35,18 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
+    outputs:
+      images: ${{ steps.images.outputs.artifact-id }}
+      evidence: ${{ steps.evidence.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Require an exact candidate tag from the default branch
+        if: inputs.release_candidate
+        run: python3 scripts/release_images.py check-tag --revision "$GITHUB_SHA" --tag "$GITHUB_REF_NAME"
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12.14'
@@ -63,7 +78,7 @@ jobs:
       - name: Verify update status recovery in Chromium
         run: node scripts/probe_group_updates.cjs
       - name: Scan the exact verified image identities
-        if: github.event_name == 'workflow_dispatch' && inputs.scan_images
+        if: inputs.release_candidate || (github.event_name == 'workflow_dispatch' && inputs.scan_images)
         run: |
           python scripts/prepare_security_tools.py
           docker build --tag mastermind-security-tools:qualification .local/security-tools
@@ -79,15 +94,39 @@ jobs:
           Path('.local/verify-image-ids.json').write_text(json.dumps(report['images']), encoding='utf-8')
           PY
           python scripts/supply_chain.py --images .local/verify-image-ids.json
+      - name: Run the bounded native regression on the same images
+        if: inputs.release_candidate
+        run: |
+          cp scripts/native_runtime_regression.cjs .local/hosted-native-regression.cjs
+          python scripts/integration/hosted_native_regression.py "$GITHUB_SHA"
+      - name: Export the exact tested image tuple
+        if: inputs.release_candidate
+        run: |
+          reports=(artifacts/supply-chain/*/result.json)
+          test "${#reports[@]}" -eq 1
+          python scripts/release_images.py export --revision "$GITHUB_SHA" --tag "$GITHUB_REF_NAME" \
+            --output "$RUNNER_TEMP/qualified-images" --ci "artifacts/ci/$GITHUB_SHA/result.json" \
+            --native artifacts/native-runtime-hosted/result.json --supply-chain "${reports[0]}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        id: images
+        if: inputs.release_candidate
+        with:
+          name: images-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualified-images/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
       - name: Retain verification evidence
+        id: evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: verification-${{ github.sha }}
+          name: verification-${{ github.sha }}${{ inputs.release_candidate && format('-{0}', github.run_attempt) || '' }}
           path: |
             artifacts/ci/
             artifacts/vault-archive/
             artifacts/public-shared/
             artifacts/supply-chain/
+            artifacts/native-runtime-hosted/
           if-no-files-found: error
           retention-days: 90

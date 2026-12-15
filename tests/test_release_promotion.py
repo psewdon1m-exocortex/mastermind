@@ -458,7 +458,8 @@ def test_release_workflow_has_no_plain_tag_or_preflight_signing_permissions():
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
     assert jobs["preflight"]["runs-on"] == "ubuntu-24.04"
-    assert jobs["preflight"]["permissions"] == {"contents": "read", "packages": "read"}
+    assert jobs["preflight"]["permissions"] == {"contents": "read", "packages": "read", "actions": "read"}
+    assert any("scripts/release_images.py resolve" in step.get("run", "") for step in jobs["preflight"]["steps"])
     assert any("scripts/release_handoff.py retrieve" in step.get("run", "") for step in jobs["preflight"]["steps"])
     assert jobs["sign"]["needs"] == "preflight" and jobs["sign"]["environment"] == "mastermind-release-signing"
     assert jobs["publish"]["needs"] == "sign" and jobs["publish"]["environment"] == "mastermind-release-publication"

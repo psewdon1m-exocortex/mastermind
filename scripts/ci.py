@@ -15,16 +15,19 @@ from pathlib import Path
 from component_inputs import check as check_component_inputs
 from docker_paths import bind_path
 from image_candidate import reuse
+from release_images import candidate_tag
 from validate_repository import versions
 
 ROOT = Path(__file__).resolve().parents[1]
 GITLEAKS = "ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
 
 
-def validate_ref(ref, version):
+def validate_ref(ref, version, revision=""):
     if not ref.startswith("refs/tags/"):
         return "verification"
     tag = ref.removeprefix("refs/tags/")
+    if tag.startswith("mastermind-candidate-") and tag == candidate_tag(version, revision):
+        return "release-candidate"
     if tag not in {"v" + version, "mastermind-v" + version} or version == "0.0.0":
         raise ValueError("Tag must match the exact nonzero service version")
     return "release-candidate" if tag.startswith("mastermind-") else "verification"
@@ -43,7 +46,7 @@ def main():
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT):
         raise SystemExit("CI evidence requires a clean committed source revision")
-    profile = validate_ref(args.ref, versions(ROOT))
+    profile = validate_ref(args.ref, versions(ROOT), revision)
     output = ROOT / "artifacts/ci" / revision
     output.mkdir(parents=True, exist_ok=True)
     scratch = ROOT / ".local/ci" / (revision[:12] + "-" + uuid.uuid4().hex[:12])
