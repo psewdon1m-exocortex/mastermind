@@ -66,7 +66,10 @@ def configure_discovery(stage, installed, candidate_versions):
     run("docker", "exec", HOST, "nginx", "-t")
     run("docker", "exec", HOST, "systemctl", "reload", "nginx")
     run("docker", "exec", HOST, "systemctl", "restart", "updater")
-    observed = json.loads(run("docker", "exec", HOST, "curl", "--failure", "--silent", f"https://{PEER}{API_LOCATION}"))
+    observed = json.loads(run(
+        "docker", "exec", HOST, "curl", "--fail", "--silent", "--show-error", "--max-time", "20",
+        f"https://{PEER}{API_LOCATION}", timeout=25,
+    ))
     if observed != metadata:
         raise ValueError("Updater fixture is seeing a different candidate inventory")
     return [item["tag_name"] for item in observed]
