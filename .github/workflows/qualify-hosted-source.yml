@@ -1,222 +1,121 @@
-name: Qualify unpublished Mastermind source
+name: Transfer reviewed qualification
 on:
   workflow_dispatch:
     inputs:
       revision:
-        description: Full Mastermind candidate revision
         required: true
-      base_revision:
-        description: Published ancestor of the candidate
-        required: true
-      bundle_sha256:
-        description: SHA-256 of the qualification source bundle
-        required: true
-      signed_bootstrap:
-        description: Exercise the signed Mastermind bootstrap on a clean systemd host
+        type: string
+      archive_sha256:
+        type: string
+      draft_tag:
+        type: string
+      verify_access_only:
         type: boolean
         default: false
-      signed_install:
-        description: Run the signed bootstrap and install with published Kernel, Volt and Chronos
-        type: boolean
-        default: false
-      signed_profiles:
-        description: Run signed installation, real browser ingress, and the three Saturn Backup profiles
-        type: boolean
-        default: false
-      producer_probe:
-        description: Diagnose only the isolated Kernel, Volt and Chronos fixture
-        type: boolean
-        default: false
-      native_regression:
-        description: Exercise the bounded native Runtime and 350 MiB export with the tested images
-        type: boolean
-        default: false
-      host_lifecycle:
-        description: Add signed reinstall, group update and return to the signed host profiles
-        type: boolean
-        default: false
-      fault_recovery:
-        description: Recover from an interrupted signed update using the original operator copy
-        type: boolean
-        default: false
-      spool_transport:
-        description: Verify bounded transport on the signed Servitor tmpfs
-        type: boolean
-        default: false
-      large_handoff:
-        description: Verify a saved-copy group update and return with a 350 MiB attachment
-        type: boolean
-        default: false
-      scheduled_pipelines:
-        description: Verify scheduled signed archives, mirrors and scoped Saturn Range reads
-        type: boolean
-        default: false
-permissions:
-  contents: read
-  attestations: read
-concurrency:
-  group: mastermind-hosted-qualification-${{ inputs.producer_probe && 'producer' || 'source' }}
-  cancel-in-progress: false
+permissions: {}
 jobs:
-  qualify:
-    if: github.ref == 'refs/heads/main'
-    environment: mastermind-qualification-source
+  transfer:
+    if: github.repository == 'psewdon1m-exocortex/mastermind' && github.ref_name == 'codex/mastermind-qualification-transport'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 20
+    environment: mastermind-qualification-transport
+    permissions:
+      contents: write
+      packages: write
+    env:
+      REVISION: ${{ inputs.revision }}
+      ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+      DRAFT_TAG: ${{ inputs.draft_tag }}
+      GH_TOKEN: ${{ github.token }}
+      PACKAGE: ghcr.io/psewdon1m-exocortex/mastermind/qualification
+      METADATA: orgs/psewdon1m-exocortex/packages/container/mastermind%2Fqualification
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
-        with:
-          python-version: '3.12.14'
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '24.14.0'
-      - name: Select the exact unpublished source
+      - name: Confirm exact main and prepare the private registry package
+        shell: bash
+        run: |
+          umask 077
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          main=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main)
+          [[ "${main%%$'\t'*}" == "$REVISION" ]]
+          export DOCKER_CONFIG="$RUNNER_TEMP/qualification-docker"
+          printf 'DOCKER_CONFIG=%s\n' "$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+          set +e
+          metadata=$(gh api --include "$METADATA" 2>/dev/null)
+          status=$?
+          set -e
+          if (( status )); then
+            [[ "$metadata" =~ ^HTTP/[^[:space:]]+[[:space:]]404[[:space:]] ]]
+            seed=$(mktemp -d "$work/seed.XXXXXXXX")
+            printf 'FROM scratch\nLABEL org.opencontainers.image.source=https://github.com/psewdon1m-exocortex/mastermind\n' > "$seed/Dockerfile"
+            docker build --platform linux/amd64 -t "$PACKAGE:initial-private-package" "$seed"
+            docker push "$PACKAGE:initial-private-package"
+          fi
+          [[ $(gh api "$METADATA" --jq .visibility) == private ]]
+          printf 'PASS repository Actions token can use the private qualification package\n'
+      - name: Retrieve the encrypted draft asset for exact main
+        if: ${{ !inputs.verify_access_only }}
+        shell: bash
+        run: |
+          umask 077
+          [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$DRAFT_TAG" == "qualification-transfer-${REVISION:0:12}" ]]
+          gh release view "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
+            jq -e '.isDraft and (.assets | length == 1 and .[0].name == "qualification.tar.gz.sealed")' >/dev/null
+          gh release download "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --pattern qualification.tar.gz.sealed --dir "$RUNNER_TEMP"
+          [[ $(stat -c %s "$RUNNER_TEMP/qualification.tar.gz.sealed") -le 1073741852 ]]
+      - name: Authenticate the archive and transfer it to the private package
+        if: ${{ !inputs.verify_access_only }}
+        shell: bash
         env:
-          MASTERMIND_QUALIFICATION_BUNDLE: ${{ secrets.MASTERMIND_QUALIFICATION_BUNDLE }}
-          SOURCE_REVISION: ${{ inputs.revision }}
-          SOURCE_BASE: ${{ inputs.base_revision }}
-          SOURCE_BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
+          TRANSFER_KEY: ${{ secrets.MASTERMIND_QUALIFICATION_TRANSFER_KEY }}
         run: |
-          python scripts/checkout_qualification_bundle.py --revision "$SOURCE_REVISION" \
-            --base "$SOURCE_BASE" --sha256 "$SOURCE_BUNDLE_SHA256" \
-            --worktree "$GITHUB_WORKSPACE" --scratch "$RUNNER_TEMP" --output artifacts/hosted-source/result.json
-      - name: Install the pinned build dependencies
-        if: inputs.producer_probe != true
-        run: |
-          python -m pip install -r requirements.lock
-          npm ci --ignore-scripts
-      - name: Install the pinned producer probe dependencies
-        if: inputs.producer_probe
-        run: python -m pip install -r requirements.lock
-      - name: Stage the exact published components
-        if: inputs.producer_probe != true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python scripts/component_inputs.py prepare --output .local/verify-components
-          python -m pip install --no-deps .local/verify-components/releases/weaver/*.whl
-      - name: Verify exact candidate source, image code and sandbox
-        if: inputs.producer_probe != true
-        run: |
-          docker pull ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-          python scripts/ci.py --images --secrets --component-inputs .local/verify-components
-      - name: Verify Vault and Shared in Chromium
-        if: inputs.producer_probe != true
-        run: |
-          npx --no-install playwright install --with-deps chromium
-          mkdir -p bridge/dist
-          cp -r .local/verify-components/bridge/bundle/. bridge/dist/
-          python scripts/qualify_vault_archive.py
-          python scripts/qualify_public_shared.py
-      - name: Scan the three images that just passed CI
-        id: scan
-        if: inputs.producer_probe != true
-        env:
-          SOURCE_REVISION: ${{ inputs.revision }}
-        run: |
-          python scripts/prepare_security_tools.py
-          docker build --tag mastermind-security-tools:qualification .local/security-tools
-          python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/qualification.XXXXXXXX")
+          trap 'rm -rf -- "$work" "$RUNNER_TEMP/qualification.tar.gz.sealed"' EXIT
+          [[ $(gh api "$METADATA" --jq .visibility) == private ]]
+          node --input-type=module - "$work/qualification.tar.gz" <<'NODE'
+          import { createDecipheriv } from 'node:crypto';
+          import { createReadStream, createWriteStream, openSync, fstatSync, readSync, closeSync } from 'node:fs';
+          import { pipeline } from 'node:stream/promises';
+          const key = process.env.TRANSFER_KEY;
+          delete process.env.TRANSFER_KEY;
+          if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('Missing valid transfer key');
+          const file = process.env.RUNNER_TEMP + '/qualification.tar.gz.sealed';
+          const fd = openSync(file, 'r');
+          const size = fstatSync(fd).size;
+          if (size <= 28 || size > 1073741852) throw new Error('Invalid transfer length');
+          const nonce = Buffer.alloc(12);
+          const tag = Buffer.alloc(16);
+          if (readSync(fd, nonce, 0, 12, 0) !== 12 || readSync(fd, tag, 0, 16, size - 16) !== 16)
+            throw new Error('Truncated transfer');
+          closeSync(fd);
+          const clear = createDecipheriv('aes-256-gcm', Buffer.from(key, 'hex'), nonce);
+          clear.setAAD(Buffer.from(process.env.REVISION, 'ascii'));
+          clear.setAuthTag(tag);
+          await pipeline(createReadStream(file, {start: 12, end: size - 17}), clear,
+                         createWriteStream(process.argv[2], {flags: 'wx', mode: 0o600}));
+          NODE
+          unset TRANSFER_KEY
+          printf '%s  %s\n' "$ARCHIVE_SHA256" "$work/qualification.tar.gz" | sha256sum -c -
+          printf 'FROM scratch\nCOPY qualification.tar.gz /qualification.tar.gz\n' > "$work/Dockerfile"
+          printf '*\n!Dockerfile\n!qualification.tar.gz\n' > "$work/.dockerignore"
+          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$REVISION" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$PACKAGE:$REVISION" "$work"
+          docker push "$PACKAGE:$REVISION" | tee "$work/push.log"
+          digest=$(awk '$2 == "digest:" {print $3}' "$work/push.log")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ $(gh api "$METADATA" --jq .visibility) == private ]]
+          {
+            printf 'Qualification image: %s@%s\n' "$PACKAGE" "$digest"
+            printf 'Qualification archive SHA-256: %s\n' "$ARCHIVE_SHA256"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
-          revision = os.environ["SOURCE_REVISION"]
-          report = json.loads((Path("artifacts/ci") / revision / "result.json").read_bytes())
-          if report["status"] != "PASS" or report["revision"] != revision:
-              raise SystemExit("Exact-revision image verification is required")
-          Path(".local/verify-image-ids.json").write_text(json.dumps(report["images"]), encoding="utf-8")
-          PY
-          python scripts/supply_chain.py --images .local/verify-image-ids.json
-      - name: Probe nested Docker in an isolated systemd host
-        if: inputs.signed_bootstrap != true && inputs.signed_install != true && inputs.signed_profiles != true && inputs.host_lifecycle != true && inputs.fault_recovery != true && inputs.spool_transport != true && inputs.large_handoff != true && inputs.scheduled_pipelines != true && inputs.producer_probe != true
-        run: |
-          mkdir -p artifacts/hosted-host
-          name="mastermind-host-probe-$GITHUB_RUN_ID"
-          git show "$GITHUB_SHA:scripts/integration/Host.Dockerfile" \
-            | docker build -t "$name" - \
-            > artifacts/hosted-host/build.log 2>&1
-          docker volume create "$name"
-          trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$name" >/dev/null 2>&1 || true' EXIT
-          docker run --detach --name "$name" --privileged --cgroupns private --network none \
-            --hostname mastermind-qualification-host --tmpfs /run:rw,nosuid,nodev,size=128m \
-            --tmpfs /tmp:rw,nosuid,nodev,size=256m --volume "$name:/var/lib/docker" "$name"
-          for attempt in {1..30}; do
-            if docker exec "$name" systemctl is-active docker \
-                && docker exec "$name" docker info --format '{{.ServerVersion}} {{.Driver}}' > artifacts/hosted-host/engine.log; then
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs "$name" > artifacts/hosted-host/boot.log 2>&1 || true
-          docker exec "$name" journalctl --no-pager -u docker > artifacts/hosted-host/docker.log 2>&1 || true
-          exit 1
-      - name: Verify signed Mastermind setup or diagnose the producer fixture
-        if: inputs.signed_bootstrap || inputs.signed_install || inputs.signed_profiles || inputs.host_lifecycle || inputs.fault_recovery || inputs.spool_transport || inputs.large_handoff || inputs.scheduled_pipelines || inputs.producer_probe
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_REVISION: ${{ inputs.revision }}
-          SIGNED_INSTALL: ${{ inputs.signed_install }}
-          SIGNED_PROFILES: ${{ inputs.signed_profiles }}
-          HOST_LIFECYCLE: ${{ inputs.host_lifecycle }}
-          FAULT_RECOVERY: ${{ inputs.fault_recovery }}
-          SPOOL_TRANSPORT: ${{ inputs.spool_transport }}
-          LARGE_HANDOFF: ${{ inputs.large_handoff }}
-          SCHEDULED_PIPELINES: ${{ inputs.scheduled_pipelines }}
-          PRODUCER_PROBE: ${{ inputs.producer_probe }}
-        run: |
-          for script in hosted_signed_bootstrap hosted_install_producers hosted_saturn_release hosted_saturn_fixture \
-              hosted_installed_edge hosted_install_repair hosted_update_discovery hosted_update_fixture hosted_fault_recovery hosted_large_handoff probe_host_spool probe_scheduled_backup; do
-            git show "$GITHUB_SHA:scripts/integration/$script.py" > "$RUNNER_TEMP/$script.py"
-          done
-          git show "$GITHUB_SHA:scripts/probe_host_native.cjs" > .local/hosted-probe-native.cjs
-          git show "$GITHUB_SHA:scripts/probe_host_enrollment.cjs" > .local/hosted-probe-enrollment.cjs
-          options=()
-          if [[ "$PRODUCER_PROBE" == true ]]; then
-            options+=(--producers-only)
-          elif [[ "$SIGNED_INSTALL" == true || "$SIGNED_PROFILES" == true || "$HOST_LIFECYCLE" == true || "$FAULT_RECOVERY" == true || "$SPOOL_TRANSPORT" == true || "$LARGE_HANDOFF" == true || "$SCHEDULED_PIPELINES" == true ]]; then
-            options+=(--install)
-          fi
-          if [[ "$SIGNED_PROFILES" == true || "$HOST_LIFECYCLE" == true || "$FAULT_RECOVERY" == true || "$LARGE_HANDOFF" == true || "$SCHEDULED_PIPELINES" == true ]]; then options+=(--profiles); fi
-          if [[ "$HOST_LIFECYCLE" == true ]]; then options+=(--lifecycle); fi
-          if [[ "$FAULT_RECOVERY" == true ]]; then options+=(--fault-recovery); fi
-          if [[ "$SPOOL_TRANSPORT" == true ]]; then options+=(--spool-transport); fi
-          if [[ "$LARGE_HANDOFF" == true ]]; then options+=(--large-handoff); fi
-          if [[ "$SCHEDULED_PIPELINES" == true ]]; then options+=(--scheduled-pipelines); fi
-          python "$RUNNER_TEMP/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
-            --stage "$RUNNER_TEMP/mastermind-signed-bootstrap" --output artifacts/hosted-bootstrap "${options[@]}"
-      - name: Run the bounded native regression on the tested images
-        if: ${{ !cancelled() && inputs.native_regression && steps.scan.outcome == 'success' }}
-        env:
-          SOURCE_REVISION: ${{ inputs.revision }}
-        run: |
-          name="mastermind-qualification-host"
-          if sandbox="$(docker container inspect --format '{{.Config.Hostname}} {{index .Config.Labels "com.docker.compose.project"}}' "$name" 2>/dev/null)"; then
-            test "$sandbox" = "$name mastermind-host-qualification"
-            docker container stop --time 12 "$name"
-          fi
-          for script in hosted_signed_bootstrap hosted_native_regression; do
-            git show "$GITHUB_SHA:scripts/integration/$script.py" > "$RUNNER_TEMP/$script.py"
-          done
-          git show "$GITHUB_SHA:scripts/native_runtime_regression.cjs" > .local/hosted-native-regression.cjs
-          python "$RUNNER_TEMP/hosted_native_regression.py" "$SOURCE_REVISION"
-      - name: Retain candidate verification evidence
+      - name: Clear the temporary registry session
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: qualification-${{ inputs.revision }}
-          path: |
-            artifacts/hosted-source/
-            artifacts/ci/
-            artifacts/vault-archive/
-            artifacts/public-shared/
-            artifacts/supply-chain/
-            artifacts/hosted-host/
-            artifacts/hosted-bootstrap/
-            artifacts/native-runtime-hosted/
-          if-no-files-found: error
-          retention-days: 90
+        shell: bash
+        run: |
+          if [[ "${DOCKER_CONFIG:-}" == "$RUNNER_TEMP/qualification-docker" ]]; then
+            rm -rf -- "$DOCKER_CONFIG"
+          fi
