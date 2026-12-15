@@ -49,9 +49,12 @@ def decode(response, expected):
 
 
 def owner_session():
-    response = core("POST", "/api/auth/login", value={
-        "access_key": (ROOT / "secrets/core/bootstrap_access_key").read_text(encoding="utf-8"),
-    })
+    request = {"access_key": (ROOT / "secrets/core/bootstrap_access_key").read_text(encoding="utf-8")}
+    response = core("POST", "/api/auth/login", value=request)
+    if response[0] == 429:
+        # The preceding browser probes share the owner's login window.
+        time.sleep(61)
+        response = core("POST", "/api/auth/login", value=request)
     login = decode(response, 200)
     cookies = SimpleCookie()
     for name, value in response[1]:
