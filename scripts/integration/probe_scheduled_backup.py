@@ -21,7 +21,8 @@ BACKUP_UNIT = "servitor-backup.service"
 ORIGIN = "https://mastermind.qualification.test"
 NOTE = "Scheduled qualification café.md"
 CONTENT = "# Scheduled qualification\n\nA signed archive and a scoped mirror from the same generation.\n"
-BASENAME = "root/mastermind/" + NOTE
+MIRROR_ROOT = "root/# mastermind"
+BASENAME = MIRROR_ROOT + "/" + NOTE
 
 
 def core(method, route, *, headers=None, value=None):
@@ -147,18 +148,26 @@ def main(manifest_sha256):
         receipt = report[pipeline]
         assert receipt["last_success_at"] and receipt != before[pipeline]
         receipts[pipeline] = receipt
-    target = "/api/owner/resources/content?" + urlencode({"path": BASENAME})
+    print(json.dumps({"event": "SCHEDULED_RECEIPTS_VERIFIED", "policy_revision": revision, "receipts": receipts}),
+          flush=True)
     encoded = CONTENT.encode()
+    listing = decode(core("GET", "/api/owner/resources?" + urlencode({"path": MIRROR_ROOT}), headers=owner), 200)
+    if not any(item["path"] == BASENAME and item["type"] == "file" and item["size_bytes"] == len(encoded)
+               for item in listing["entries"]):
+        raise ValueError("The scoped Reader did not list the scheduled file in the canonical Saturn mirror")
+    target = "/api/owner/resources/content?" + urlencode({"path": BASENAME})
     status, headers, body = core("GET", target, headers=owner)
     content_headers = {key.lower(): value for key, value in headers}
-    assert status == 200 and body == encoded and int(content_headers["content-length"]) == len(encoded)
+    if status != 200 or body != encoded or content_headers.get("content-length") != str(len(encoded)):
+        raise ValueError(f"Canonical Saturn Reader full read differed (HTTP {status}, {len(body)} bytes)")
     status, headers, part = core("GET", target, headers={**owner, "Range": "bytes=3-9"})
     range_headers = {key.lower(): value for key, value in headers}
-    assert status == 206 and range_headers["content-range"] == f"bytes 3-9/{len(encoded)}" and part == encoded[3:10]
+    if status != 206 or range_headers.get("content-range") != f"bytes 3-9/{len(encoded)}" or part != encoded[3:10]:
+        raise ValueError(f"Canonical Saturn Reader range differed (HTTP {status}, {len(part)} bytes)")
     assert core("GET", target)[0] == 401
     print(json.dumps({"status": "PASS", "fixture": "controlled due timestamps in the disposable worker",
                       "policy_revision": revision, "receipts": receipts, "reader_sha256": hashlib.sha256(body).hexdigest(),
-                      "range_status": status, "anonymous_status": 401}, indent=2))
+                      "range_status": status, "anonymous_status": 401}), flush=True)
 
 
 if __name__ == "__main__":

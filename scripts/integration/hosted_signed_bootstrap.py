@@ -434,7 +434,7 @@ def main():
                 target = FIXTURE_ORIGIN + "/probe_scheduled_backup.py"
                 run("docker", "cp", str(script), f"{HOST}:{target}")
                 scheduled = run("docker", "exec", HOST, "python3", target, installed["manifest_sha256"], timeout=630)
-                receipt = json.loads(scheduled)
+                receipt = json.loads(scheduled.strip().splitlines()[-1])
                 if receipt["status"] != "PASS":
                     raise ValueError("Signed scheduled archive and mirror did not complete")
                 (args.output / "scheduled-pipelines.log").write_text(scheduled, encoding="utf-8")
