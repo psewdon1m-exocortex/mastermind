@@ -1,12 +1,31 @@
 """Route only Mastermind candidate discovery on an already installed disposable host."""
 import json
 import re
+import subprocess
+import time
 
 from hosted_signed_bootstrap import FIXTURE_ORIGIN, HOST, HOST_ROOT, PROJECT, RELEASE_TRANSPORT, run
 
 REPOSITORY = "psewdon1m-exocortex/mastermind"
 API_LOCATION = f"/repos/{REPOSITORY}/releases"
 PEER = "api.github.com"
+
+
+def await_catalog():
+    command = (
+        "docker", "exec", HOST, "curl", "--fail", "--silent", "--show-error",
+        "--max-time", "5", "--max-filesize", "65536", f"https://{PEER}{API_LOCATION}",
+    )
+    for attempt in range(7):
+        response = subprocess.run(command, check=False, capture_output=True, timeout=8)
+        if response.returncode == 0:
+            return json.loads(response.stdout)
+        if response.returncode != 35 or b"unrecognized name" not in response.stderr.lower():
+            raise ValueError(f"Qualification discovery request failed (curl status {response.returncode})")
+        if attempt < 6:
+            # Nginx reload can return while the old default TLS listener still serves this name.
+            time.sleep(1)
+    raise ValueError("Qualification discovery did not reach its named TLS listener after Nginx reload")
 
 
 def configure_discovery(stage, installed, candidate_versions):
@@ -65,11 +84,8 @@ def configure_discovery(stage, installed, candidate_versions):
     run("docker", "exec", HOST, "update-ca-certificates")
     run("docker", "exec", HOST, "nginx", "-t")
     run("docker", "exec", HOST, "systemctl", "reload", "nginx")
-    run("docker", "exec", HOST, "systemctl", "restart", "updater")
-    observed = json.loads(run(
-        "docker", "exec", HOST, "curl", "--fail", "--silent", "--show-error", "--max-time", "20",
-        f"https://{PEER}{API_LOCATION}", timeout=25,
-    ))
+    observed = await_catalog()
     if observed != metadata:
         raise ValueError("Updater fixture is seeing a different candidate inventory")
+    run("docker", "exec", HOST, "systemctl", "restart", "updater")
     return [item["tag_name"] for item in observed]
