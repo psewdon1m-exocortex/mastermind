@@ -381,12 +381,49 @@ def test_registry_must_deliver_exact_tested_image_without_saved_credentials(prom
         assert command[3:7] == ["pull", "--platform", "linux/amd64", "--quiet"]
         calls.append(command)
     monkeypatch.setattr(gate.subprocess, "run", pull)
-    monkeypatch.setattr(gate.subprocess, "check_output", lambda *a, **k: "sha256:" + "a" * 64 + "\n")
+    monkeypatch.setattr(gate.subprocess, "check_output", lambda *a, **k: "sha256:" + "a" * 64 + " linux/amd64\n")
+    monkeypatch.setattr(gate, "registry_image_identities", lambda *a: {"sha256:" + "a" * 64})
     images = {"core": "ghcr.io/example/core@sha256:" + "b" * 64}
     gate.verify_registry_images(images, {"core": "sha256:" + "a" * 64})
     assert len(calls) == 1
     with pytest.raises(ValueError, match="differs from the tested"):
         gate.verify_registry_images(images, {"core": "sha256:" + "f" * 64})
+
+
+def test_registry_connects_containerd_id_and_classic_id_through_verified_manifest(promotion, monkeypatch):
+    _, gate = promotion
+    config = "sha256:" + "c" * 64
+
+    def entry(data):
+        raw = json.dumps(data).encode()
+        return "sha256:" + hashlib.sha256(raw).hexdigest(), raw
+
+    leaf, manifest = entry({"schemaVersion": 2, "config": {"digest": config}})
+    top, index = entry({"schemaVersion": 2, "manifests": [
+        {"digest": leaf, "platform": {"os": "linux", "architecture": "amd64"}},
+        {"digest": "sha256:" + "d" * 64, "platform": {"os": "unknown", "architecture": "unknown"}},
+    ]})
+    documents = {leaf: manifest, top: index}
+    registry = "ghcr.io/example/core@"
+    calls = []
+
+    def command(arguments, **kwargs):
+        assert arguments[:2] == ["docker", "--config"]
+        assert not list(Path(arguments[2]).iterdir())
+        if arguments[3:5] == ["image", "inspect"]:
+            return config + " linux/amd64\n"
+        assert arguments[3:7] == ["buildx", "imagetools", "inspect", "--raw"]
+        identity = arguments[-1].removeprefix(registry)
+        calls.append(identity)
+        return documents[identity] + b"\n"
+
+    monkeypatch.setattr(gate.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(gate.subprocess, "check_output", command)
+    gate.verify_registry_images({"core": registry + top}, {"core": top})
+    assert calls == [top, leaf]
+    documents[leaf] = manifest.replace(config.encode(), ("sha256:" + "e" * 64).encode())
+    with pytest.raises(ValueError, match="OCI digest"):
+        gate.verify_registry_images({"core": registry + top}, {"core": top})
 
 
 def test_final_signed_checks_preserve_both_catalog_ids(signed_candidate, promotion, monkeypatch):
@@ -420,6 +457,9 @@ def test_release_workflow_has_no_plain_tag_or_preflight_signing_permissions():
     assert workflow["on"] == {"push": {"tags": ["mastermind-v*"]}}
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
+    assert jobs["preflight"]["runs-on"] == "ubuntu-24.04"
+    assert jobs["preflight"]["permissions"] == {"contents": "read", "packages": "read"}
+    assert any("scripts/release_handoff.py retrieve" in step.get("run", "") for step in jobs["preflight"]["steps"])
     assert jobs["sign"]["needs"] == "preflight" and jobs["sign"]["environment"] == "mastermind-release-signing"
     assert jobs["publish"]["needs"] == "sign" and jobs["publish"]["environment"] == "mastermind-release-publication"
     assert "secrets." not in json.dumps(jobs["preflight"])

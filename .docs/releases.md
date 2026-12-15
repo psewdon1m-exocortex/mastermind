@@ -108,7 +108,24 @@ Dispatch `ci.yml` with `scan_images` enabled to scan the same three image IDs on
 the hosted runner. Retain the CI report and scanner output together. Publication
 also requires a qualified host and the same immutable images in the registry.
 
-`.github/workflows/release.yml` runs only for `mastermind-v*`. Its preflight job has read-only repository permissions and no signing secret. It consumes a previously completed qualification directory for the exact tagged SHA on a dedicated Linux runner labelled `mastermind-qualification`; set the repository variable `MASTERMIND_CANDIDATE_ROOT` to the parent directory. This runner must never accept pull-request jobs. Native and real-host qualification completes before the release tag is pushed; promotion verifies the original evidence and reuses the tested image group. The owner connected `https://github.com/psewdon1m-exocortex/mastermind.git` on 2026-09-16. Ordinary source pushes target `main` and trigger `Verify`; the protected release workflow has not run on GitHub. The owner explicitly authorized the complete source/CI migration and its necessary CI fixes as a scoped Part 07 decision, recorded in [acceptance decisions](acceptance-decisions.md). Host tests must include the installer’s `mastermind doctor` entry point, the signed backup worker’s selected profiles and a group update followed by rollback.
+`.github/workflows/release.yml` runs only for `mastermind-v*`. The GitHub-hosted Linux preflight has read access to repository contents and packages. Native and real-host qualification finishes before the release tag is pushed. Host tests include the installer's `mastermind doctor` entry point, the signed backup worker's selected profiles, a group update and rollback.
+
+Scan the completed local qualification directory for secrets before export. Give the build its own empty directory and put just the transport Dockerfile and the packed archive there. Set `REPOSITORY_ROOT` to the checkout, `REVISION` to the qualified commit and `CANDIDATE_DIR` to the evidence directory. Run these commands from the build directory.
+
+```sh
+python "$REPOSITORY_ROOT/scripts/release_handoff.py" pack --candidate "$CANDIDATE_DIR" --archive qualification.tar.gz --revision "$REVISION"
+printf 'FROM scratch\nCOPY qualification.tar.gz /qualification.tar.gz\n' > Dockerfile
+package=ghcr.io/psewdon1m-exocortex/mastermind/qualification
+docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$REVISION" \
+  --label org.opencontainers.image.source=https://github.com/psewdon1m-exocortex/mastermind -t "$package:$REVISION" .
+docker push "$package:$REVISION"
+```
+
+Keep the qualification package private and grant this repository Actions read access to it through the package settings. Set `MASTERMIND_QUALIFICATION_IMAGE` to the pushed `$package@sha256:…` reference and `MASTERMIND_QUALIFICATION_SHA256` to the archive SHA-256 reported by the pack command.
+
+Preflight verifies the package's visibility, the exact registry digest, the source SHA and the transferred archive hash. It copies the archive out of a created container without running it. The existing release preflight then verifies the original evidence and checks that the tested image group matches the public OCI references. Docker's classic and containerd image IDs are equivalent here only when the same verified registry manifest binds both to a single Linux amd64 image.
+
+The owner connected the GitHub repository on 2026-09-16 and authorized the source and CI migration as a scoped Part 07 decision, recorded in [acceptance decisions](acceptance-decisions.md). Ordinary pushes to `main` trigger `Verify`. Release promotion requires a qualified `mastermind-v*` tag.
 
 The candidate directory contains `qualification.json`, `payload/` and the original hashed evidence. The payload has exactly the eight public assets declared in `scripts/release_candidate.py`: the unsigned manifest, Compose archive, pinned public key, bootstrap, three CycloneDX SBOMs and image provenance. A `mastermind.release-qualification.v1` record binds `revision`, `manifest_sha256`, all three registry `components`, local tested `image_ids`, an `assets` name-to-SHA256 map and `{path, sha256}` references named `ci`, `native_runtime`, `supply_chain`, `known_problems`, and `pre_push`. Its `checks` map must contain every profile check in that script, each referencing an executed `mastermind.verification.v1` record with exact source/manifest/components, command/exit status and hashes of its `raw_evidence`. Paths are relative to the candidate directory; links, escapes, stale bytes, incomplete native regressions and missing logs are rejected.
 

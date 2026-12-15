@@ -13,10 +13,13 @@ env:
   RELEASE_REPOSITORY: ${{ github.repository }}
 jobs:
   preflight:
-    # This dedicated runner holds completed host/producer/bounded-native outputs.
-    # It must never accept pull-request jobs or have access to a signing key.
-    runs-on: [self-hosted, Linux, X64, mastermind-qualification]
+    # The private qualification package holds the original local outputs.
+    # This job reads source and packages with no access to a signing key.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -41,13 +44,20 @@ jobs:
           ref: ${{ steps.policy.outputs.revision }}
           path: .local/release-policy
           persist-credentials: false
+      - name: Import the digest-pinned private qualification package
+        env:
+          QUALIFICATION_IMAGE: ${{ vars.MASTERMIND_QUALIFICATION_IMAGE }}
+          QUALIFICATION_SHA256: ${{ vars.MASTERMIND_QUALIFICATION_SHA256 }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/release_handoff.py retrieve --reference "$QUALIFICATION_IMAGE" \
+            --sha256 "$QUALIFICATION_SHA256" --repository "$RELEASE_REPOSITORY" --revision "$RELEASE_REVISION" \
+            --output "$RUNNER_TEMP/mastermind-candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Validate complete existing qualification before any secret access
         env:
-          CANDIDATE_ROOT: ${{ vars.MASTERMIND_CANDIDATE_ROOT }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -n "$CANDIDATE_ROOT"
-          python scripts/release_candidate.py --candidate "$CANDIDATE_ROOT/$RELEASE_REVISION" \
+          python scripts/release_candidate.py --candidate "$RUNNER_TEMP/mastermind-candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --output "$RUNNER_TEMP/mastermind-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --central .local/release-policy --revision "$RELEASE_REVISION" \
             --tag "$RELEASE_TAG" --repository "$RELEASE_REPOSITORY"

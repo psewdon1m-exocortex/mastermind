@@ -1,8 +1,8 @@
 """Validate an already qualified candidate before a job can access release secrets.
 
-The candidate directory is provisioned on a dedicated qualification runner. It
-contains immutable outputs from the complete local/host/native qualification; this
-module neither manufactures those results nor rebuilds an image during promotion.
+The candidate directory contains immutable outputs from the completed local,
+host and native qualification. Promotion verifies those outputs and reuses the
+tested images.
 """
 import argparse
 import hashlib
@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from image_candidate import DIGEST, index_entries
 from known_problems_gate import evidence_file, policy_catalog, read_json, require
 from known_problems_gate import verify as known_verify
 from pre_push import verify as push_verify
@@ -70,15 +71,48 @@ def verify_producer_contracts(candidate, proof, manifest):
         require(published.get("version") == pin["version"], "Producer manifest version differs: " + name)
 
 
+def registry_image_identities(docker, reference):
+    """Bind store-specific Docker IDs to the same immutable Linux amd64 registry image."""
+    repository, separator, current = reference.rpartition("@")
+    require(separator and re.fullmatch(r"ghcr\.io/[a-z0-9_.-]+/[a-z0-9_./-]+", repository) and DIGEST.fullmatch(current),
+            "An immutable GHCR image is required for identity resolution")
+    identities = set()
+    for _ in range(8):
+        raw = subprocess.check_output([*docker, "buildx", "imagetools", "inspect", "--raw", repository + "@" + current],
+                                      timeout=120)
+        require(len(raw) <= 2 * 1024**2 and any("sha256:" + hashlib.sha256(body).hexdigest() == current
+                for body in (raw, raw.removesuffix(b"\n"))), "Registry OCI digest differs from the qualified image")
+        document = json.loads(raw)
+        require(isinstance(document, dict) and document.get("schemaVersion") == 2, "Invalid registry OCI document")
+        identities.add(current)
+        if "manifests" not in document:
+            descriptor = document.get("config")
+            require(isinstance(descriptor, dict), "Missing registry OCI configuration descriptor")
+            config = descriptor.get("digest", "")
+            require(isinstance(config, str) and DIGEST.fullmatch(config), "Invalid registry OCI configuration identity")
+            return identities | {config}
+        manifests = [entry for entry in index_entries(document) if isinstance(entry.get("platform"), dict) and
+                     (entry["platform"].get("os"), entry["platform"].get("architecture")) == ("linux", "amd64")]
+        require(len(manifests) == 1, "Registry OCI index must identify exactly one Linux amd64 image")
+        current = manifests[0].get("digest", "")
+        require(isinstance(current, str) and DIGEST.fullmatch(current), "Invalid registry OCI manifest identity")
+    raise ValueError("Registry OCI index exceeds the allowed depth")
+
+
 def verify_registry_images(components, identities):
     # Empty Docker client configuration proves anonymous installer access. The
     # image manifests are immutable; this never creates/moves a registry tag.
     with tempfile.TemporaryDirectory(prefix="mastermind-anonymous-registry-") as temporary:
+        docker = ["docker", "--config", temporary]
         for name, reference in sorted(components.items()):
-            subprocess.run(["docker", "--config", temporary, "pull", "--platform", "linux/amd64", "--quiet", reference],
+            subprocess.run([*docker, "pull", "--platform", "linux/amd64", "--quiet", reference],
                            check=True, capture_output=True, timeout=900)
-            actual = subprocess.check_output(["docker", "--config", temporary, "image", "inspect", "--format", "{{.Id}}", reference], text=True).strip()
-            require(actual == identities[name], "Registry image differs from the tested object: " + name)
+            actual, platform = subprocess.check_output([*docker, "image", "inspect", "--format",
+                "{{.Id}} {{.Os}}/{{.Architecture}}", reference], text=True, timeout=120).split()
+            require(platform == "linux/amd64", "Registry image has a different platform: " + name)
+            if actual != identities[name]:
+                require({actual, identities[name]} <= registry_image_identities(docker, reference),
+                        "Registry image differs from the tested object: " + name)
 
 
 def require_first_stable(tag, read_page):
