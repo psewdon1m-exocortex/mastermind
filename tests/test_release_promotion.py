@@ -292,6 +292,25 @@ def test_stage_never_moves_latest_and_rejects_existing_asset_changes(signed_cand
         promoter.stage(folder, revision, tag, repo, remote)
 
 
+def test_anonymous_download_rejects_changed_bytes_with_no_retry(promotion, tmp_path, monkeypatch):
+    promoter, _ = promotion
+    url = "https://github.com/example/mastermind/releases/download/mastermind-v0.1.0/mastermind-compose.tar.gz"
+    payload = b"bad"
+    calls = []
+
+    class Opener:
+        def open(self, request, timeout):
+            calls.append(request.full_url)
+            response = io.BytesIO(payload)
+            response.headers = {"Content-Length": str(len(payload))}
+            return response
+
+    monkeypatch.setattr(promoter.urllib.request, "build_opener", lambda *_: Opener())
+    with pytest.raises(ValueError, match="Anonymous download differs from the signed candidate"):
+        promoter.anonymous_download(url, tmp_path / "bundle.tar.gz", len(payload), hashlib.sha256(b"old").hexdigest())
+    assert calls == [url]
+
+
 def test_final_alias_never_moves_when_anonymous_smoke_fails(signed_candidate, promotion, monkeypatch):
     folder, _, revision, tag, repo = signed_candidate
     promoter, _ = promotion

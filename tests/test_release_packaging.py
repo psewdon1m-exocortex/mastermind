@@ -6,6 +6,7 @@ import shutil
 import socket
 import sys
 import tarfile
+import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
@@ -29,6 +30,82 @@ def module(name, relative):
 def release_tools():
     return module("release_verify", "packaging/release_verify.py"), module("mastermind_installer", "packaging/install.py"), \
         module("mastermind_release_builder", "scripts/build_release.py")
+
+
+def test_signed_release_download_retries_transient_cdn(release_tools, tmp_path, monkeypatch):
+    verifier, _, _ = release_tools
+    url = "https://github.com/example/mastermind/releases/download/mastermind-v0.1.0/mastermind-compose.tar.gz"
+    payload = b"release archive"
+    replies = iter([503, 502, payload])
+    calls, sleeps = [], []
+
+    def request(value, timeout):
+        calls.append((value.full_url, timeout))
+        reply = next(replies)
+        if isinstance(reply, int):
+            raise urllib.error.HTTPError(value.full_url, reply, "temporary CDN failure",
+                                         {"Retry-After": "3"} if reply == 503 else {}, io.BytesIO())
+        response = io.BytesIO(reply)
+        response.headers = {"Content-Length": str(len(reply))}
+        return response
+
+    class Opener:
+        open = staticmethod(request)
+
+    monkeypatch.setattr(verifier.urllib.request, "build_opener", lambda *_: Opener())
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    destination = tmp_path / "bundle.tar.gz"
+    verifier.download(url, destination, len(payload))
+    assert destination.read_bytes() == payload
+    assert [address for address, _ in calls] == [url, url, url]
+    assert all(0 < timeout <= 15 for _, timeout in calls)
+    assert sleeps[0] == 3 and 1 <= sleeps[1] <= 1.5
+
+
+def test_signed_release_download_retries_a_truncated_response(release_tools, tmp_path, monkeypatch):
+    verifier, _, _ = release_tools
+    url = "https://github.com/example/mastermind/releases/download/mastermind-v0.1.0/mastermind-compose.tar.gz"
+    payload = b"complete bytes"
+    destination = tmp_path / "bundle.tar.gz"
+    responses = iter((payload[:5], payload))
+
+    class Opener:
+        def open(self, request, timeout):
+            assert not destination.exists()
+            response = io.BytesIO(next(responses))
+            response.headers = {"Content-Length": str(len(payload))}
+            return response
+
+    sleeps = []
+    monkeypatch.setattr(verifier.urllib.request, "build_opener", lambda *_: Opener())
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    verifier.download(url, destination, len(payload))
+    assert destination.read_bytes() == payload
+    assert len(sleeps) == 1
+
+
+@pytest.mark.parametrize(("status", "retry_after", "attempts"), [(404, None, 1), (503, "3600", 1), (503, "1", 4)])
+def test_signed_release_download_stops_at_error_or_budget(release_tools, tmp_path, monkeypatch,
+                                                        status, retry_after, attempts):
+    verifier, _, _ = release_tools
+    url = "https://github.com/example/mastermind/releases/download/mastermind-v0.1.0/mastermind-compose.tar.gz"
+    calls = []
+
+    class Opener:
+        def open(self, request, timeout):
+            calls.append(request.full_url)
+            raise urllib.error.HTTPError(request.full_url, status, "provider response",
+                                         {"Retry-After": retry_after} if retry_after else {}, io.BytesIO())
+
+    monkeypatch.setattr(verifier.urllib.request, "build_opener", lambda *_: Opener())
+    sleeps = []
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    destination = tmp_path / "bundle.tar.gz"
+    with pytest.raises(ValueError, match=fr"github[.]com/.+HTTP {status}"):
+        verifier.download(url, destination, 100)
+    assert calls == [url] * attempts
+    assert len(sleeps) == attempts - 1
+    assert not destination.exists()
 
 
 @pytest.fixture

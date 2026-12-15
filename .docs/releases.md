@@ -39,6 +39,12 @@ the builder verifies signatures and pins before adding any host asset to the bun
 
 The release contains the Compose bundle, manifest and detached signature, bootstrap, public key and checksums, with SBOM/provenance, qualification results and known-problem evidence added by the release gate. Private release keys, `.env`, provider credentials, user Vaults and local integration fixtures never belong in a public artifact. Local qualification signers/registry/TLS fixtures are explicitly unpublished.
 
+Bootstrap and anonymous release verification retry temporary GitHub download failures.
+Each asset gets at most four attempts within one 180-second budget. The delay
+honors Retry-After within that budget, and an interrupted download starts over
+from a clean temporary file. The existing size, signature and digest checks
+must pass before installation or stable publication.
+
 ## Apply and automatic recovery
 
 Central Parts 03 §13.2 and 05 §34 define saved-copy protocol 2. Core stages the

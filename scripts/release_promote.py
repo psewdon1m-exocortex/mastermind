@@ -71,13 +71,18 @@ def signed_inventory(folder):
     return inventory
 
 
+def release_verifier():
+    spec = importlib.util.spec_from_file_location("mastermind_release_verifier", ROOT / "packaging/release_verify.py")
+    verifier = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verifier)
+    return verifier
+
+
 def verify_local(folder, revision, tag, repository, *, attestation=True):
     summary = identity(folder, revision, tag, repository)
     signed_inventory(folder)
     verify_signature(folder / "mastermind-release.json", folder / "mastermind.pem")
-    spec = importlib.util.spec_from_file_location("mastermind_release_verifier", ROOT / "packaging/release_verify.py")
-    verifier = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(verifier)
+    verifier = release_verifier()
     manifest = verifier.verify(folder / "mastermind-release.json", folder / "mastermind-release.json.sig.json",
                                folder / "mastermind.pem", tag.removeprefix("mastermind-v"))
     require(manifest["mastermind"]["source_sha"] == revision and manifest["mastermind"]["components"] == summary["components"],
@@ -178,22 +183,10 @@ def stage(folder, revision, tag, repository, github):
 
 
 def anonymous_download(url, destination, size, checksum):
-    # The exact GitHub download URL is supplied by the locally verified identity,
-    # never by candidate metadata or a GitHub API response. No auth/cookies here.
-    class HTTPSRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, request, fp, code, message, headers, new_url):
-            parsed = urllib.parse.urlsplit(new_url)
-            require(parsed.scheme == "https" and parsed.hostname in {"github.com", "release-assets.githubusercontent.com",
-                    "objects.githubusercontent.com"} and not parsed.username, "Unexpected release asset redirect")
-            return super().redirect_request(request, fp, code, message, headers, new_url)
-    request = urllib.request.Request(url, headers={"User-Agent": "mastermind-anonymous-installer-check"})
-    with urllib.request.build_opener(HTTPSRedirect()).open(request, timeout=180) as response, destination.open("xb") as target:
-        copied = 0
-        while chunk := response.read(min(1024 * 1024, size - copied + 1)):
-            copied += len(chunk)
-            require(copied <= size, "Remote asset exceeds its signed size")
-            target.write(chunk)
-    require(copied == size and digest(destination) == checksum, "Anonymous download differs from the signed candidate")
+    # The URL is derived from the verified identity. The downloader sends no authentication.
+    release_verifier().download(url, destination, size, use_proxy=True)
+    require(destination.stat().st_size == size and digest(destination) == checksum,
+            "Anonymous download differs from the signed candidate")
 
 
 def anonymous_verify(folder, revision, tag, repository):

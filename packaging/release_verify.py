@@ -1,19 +1,27 @@
 """Standalone release verification. Python stdlib + system OpenSSL only."""
 import base64
 import hashlib
+import http.client
 import json
 import os
+import random
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 MAX_BUNDLE = 128*1024**2
+DOWNLOAD_BUDGET = 180
+DOWNLOAD_ATTEMPTS = 4
 HASH = re.compile(r"[a-f0-9]{64}")
 VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]+@sha256:[a-f0-9]{64}")
@@ -99,25 +107,79 @@ class ReleaseRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, msg, headers, location)
 
 
-def download(url, destination, limit):
-    import time
+def retry_after(value):
+    if not value:
+        return 0
+    try:
+        if value.isascii() and value.isdecimal():
+            return int(value)
+        stamp = parsedate_to_datetime(value)
+        return max(0, stamp.timestamp() - time.time()) if stamp.tzinfo else 0
+    except (ValueError, OverflowError, OSError):
+        return 0
+
+
+def download(url, destination, limit, *, use_proxy=False):
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or parsed.hostname != "github.com" or parsed.port not in (None, 443) \
             or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("Release assets must use an exact HTTPS GitHub release URL")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), ReleaseRedirect())
-    deadline, size = time.monotonic()+180, 0
-    with opener.open(urllib.request.Request(url, headers={"User-Agent": "mastermind-bootstrap"}), timeout=15) as response, \
-            Path(destination).open("xb") as output:
-        if int(response.headers.get("Content-Length", "0")) > limit:
-            raise ValueError("Release asset exceeds its size limit")
-        while chunk := response.read(65536):
-            size += len(chunk)
-            if size > limit or time.monotonic() > deadline:
+    handlers = [] if use_proxy else [urllib.request.ProxyHandler({})]
+    opener = urllib.request.build_opener(*handlers, ReleaseRedirect())
+    request = urllib.request.Request(url, headers={"User-Agent": "mastermind-release-download"})
+    deadline = time.monotonic() + DOWNLOAD_BUDGET
+    destination = Path(destination)
+    transport_errors = (ConnectionError, TimeoutError, http.client.IncompleteRead)
+    for attempt in range(DOWNLOAD_ATTEMPTS):
+        created = completed = False
+        delay_hint = 0
+        try:
+            timeout = min(15, deadline - time.monotonic())
+            if timeout <= 0:
                 raise ValueError("Release download exceeded its byte/time limit")
-            output.write(chunk)
-        output.flush()
-        os.fsync(output.fileno())
+            with opener.open(request, timeout=timeout) as response:
+                length = response.headers.get("Content-Length")
+                if length is not None and (len(length) > 20 or not length.isascii() or not length.isdecimal()):
+                    raise ValueError("Invalid release asset length")
+                expected = int(length) if length is not None else None
+                if expected is not None and not 0 <= expected <= limit:
+                    raise ValueError("Release asset exceeds its size limit")
+                with destination.open("xb") as output:
+                    created = True
+                    size = 0
+                    while chunk := response.read(65536):
+                        size += len(chunk)
+                        if size > limit or time.monotonic() > deadline:
+                            raise ValueError("Release download exceeded its byte/time limit")
+                        output.write(chunk)
+                    if expected is not None and size < expected:
+                        raise http.client.IncompleteRead(b"", expected - size)
+                    if expected is not None and size != expected:
+                        raise ValueError("Release asset differs from its declared size")
+                    if time.monotonic() > deadline:
+                        raise ValueError("Release download exceeded its byte/time limit")
+                    output.flush()
+                    os.fsync(output.fileno())
+            completed = True
+            return
+        except urllib.error.HTTPError as error:
+            issue = f"HTTP {error.code}"
+            retryable = error.code in {429, 502, 503, 504}
+            delay_hint = retry_after(error.headers.get("Retry-After") if error.headers and retryable else None)
+            error.close()
+        except urllib.error.URLError as error:
+            issue = type(error.reason).__name__
+            retryable = isinstance(error.reason, transport_errors) or (
+                isinstance(error.reason, socket.gaierror) and error.reason.errno == socket.EAI_AGAIN)
+        except transport_errors as error:
+            issue, retryable = type(error).__name__, True
+        finally:
+            if created and not completed:
+                destination.unlink()
+        delay = max(delay_hint, 0.5 * 2**attempt * random.uniform(1, 1.5))
+        if not retryable or attempt + 1 == DOWNLOAD_ATTEMPTS or delay >= deadline - time.monotonic():
+            raise ValueError(f"Release download from {parsed.hostname}{parsed.path} failed: {issue}")
+        time.sleep(delay)
 
 
 def extract(bundle, destination, inventory=None):
