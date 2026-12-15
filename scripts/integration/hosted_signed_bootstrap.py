@@ -253,13 +253,14 @@ def main():
     mode.add_argument("--producers-only", action="store_true", help="Check only the published fixture producers")
     parser.add_argument("--profiles", action="store_true", help="Exercise canonical ingress, native trust and the three Backup profiles")
     parser.add_argument("--lifecycle", action="store_true", help="Exercise signed reinstall, group update and manual return")
+    parser.add_argument("--fault-recovery", action="store_true", help="Restore the original operator copy after interrupting an owned update")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("The hosted bootstrap probe requires a disposable GitHub-hosted runner")
     if args.profiles and not (args.install or args.producers_only):
         parser.error("Select either signed installation or isolated producer diagnostics")
-    if args.lifecycle and not (args.install and args.profiles):
-        parser.error("The signed lifecycle exercise needs installed host ingress and profiles")
+    if (args.lifecycle or args.fault_recovery) and not (args.install and args.profiles):
+        parser.error("Signed update exercises need installed host ingress and profiles")
     root = Path.cwd()
     if run("git", "rev-parse", "HEAD").strip() != args.revision:
         parser.error("The test source differs from the requested revision")
@@ -315,6 +316,9 @@ def main():
             if args.lifecycle:
                 from hosted_update_fixture import exercise_signed_update
                 exercise_signed_update(args.stage, args.output, installed, installer, helpers, wyvern)
+            if args.fault_recovery:
+                from hosted_fault_recovery import exercise_fault_recovery
+                exercise_fault_recovery(args.stage, args.output, installed, installer, helpers, wyvern)
 
 
 if __name__ == "__main__":
