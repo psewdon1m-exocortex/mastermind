@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -187,7 +188,60 @@ def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output
     return result
 
 
-def install(stage, manifests, prepared, saturn_release=None):
+def wyvern_diagnosis(output, prepared):
+    def observe(*args):
+        try:
+            result = subprocess.run(["docker", "exec", HOST, *args], check=False, capture_output=True,
+                                    timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return result.stdout[:65536].decode("utf-8", errors="replace") if result.returncode == 0 else ""
+
+    states = {
+        "LoadState": {"loaded", "not-found", "masked", "error", "bad-setting", "stub"},
+        "ActiveState": {"active", "inactive", "failed", "activating", "deactivating", "reloading"},
+        "SubState": {"dead", "running", "exited", "failed", "auto-restart", "start", "start-pre", "start-post",
+                     "stop", "stop-sigterm", "stop-sigkill", "stop-post", "final-sigterm", "final-sigkill"},
+        "Result": {"success", "resources", "protocol", "timeout", "exit-code", "signal", "core-dump", "watchdog",
+                   "start-limit-hit", "oom-kill", "exec-condition"},
+    }
+    counters = {"ExecMainStatus", "NRestarts"}
+    requested = ",".join(sorted(states.keys() | counters))
+    unit = {}
+    for line in observe("systemctl", "show", "wyvern.service", "--property=" + requested).splitlines():
+        key, _, value = line.partition("=")
+        if value in states.get(key, ()):
+            unit[key] = value
+        elif key in counters and re.fullmatch(r"[0-9]{1,8}", value):
+            unit[key] = int(value)
+    container = observe("docker", "inspect", "--format",
+                        "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}", "exocortex-wyvern").strip()
+    if not re.fullmatch(r"(created|running|paused|restarting|removing|exited|dead) [0-9]{1,3} (true|false)", container):
+        container = "unavailable"
+    transaction = observe("head", "-c", "65536", "/var/lib/updater/components/wyvern/transaction.json")
+    try:
+        phase = json.loads(transaction).get("phase")
+    except (AttributeError, ValueError):
+        phase = None
+    if not isinstance(phase, str) or phase not in {"prepared", "stopping", "activating", "completed", "failed",
+                                                     "rollback_failed", "rolled_back"}:
+        phase = "unavailable"
+    journal = observe("journalctl", "--namespace=wyvern", "--unit=wyvern.service", "--no-pager", "-n", "35", "-o", "cat")
+    checks = {
+        "image_pull": ("error pulling", "failed to resolve reference", "manifest unknown", "layer does not exist"),
+        "dns": ("temporary failure in name resolution", "no such host", "server misbehaving"),
+        "permission": ("permission denied", "operation not permitted"),
+        "active_socket": ("endpoint is still active", "address already in use"),
+        "process": ("main process exited", "failed with result"),
+    }
+    signals = [kind for kind, phrases in checks.items() if any(phrase in journal.lower() for phrase in phrases)]
+    receipt = {"schema": "mastermind.hosted-install-diagnosis.v1", "status": "FAIL", "revision": prepared["revision"],
+               "manifest_sha256": prepared["manifest_sha256"], "unit": unit, "container": container,
+               "transaction_phase": phase, "known_failure_signals": signals}
+    (output / "wyvern-install-diagnosis.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+
+
+def install(stage, manifests, prepared, saturn_release=None, *, output=None):
     from hosted_install_producers import domain, launch_producers
 
     cert, private, credentials = launch_producers(manifests, stage, recovery_material=saturn_release is not None)
@@ -254,7 +308,12 @@ daemon.write_text(json.dumps(config) + '\n')
     run("docker", "exec", HOST, "systemctl", "restart", "dnsmasq", "docker")
     run("docker", "exec", HOST, "sh", "-ec", "if ! command -v visudo >/dev/null; then "
         "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo; fi", timeout=180)
-    run("docker", "exec", HOST, "mastermind-install", "install", timeout=800)
+    try:
+        run("docker", "exec", HOST, "mastermind-install", "install", timeout=800)
+    except subprocess.CalledProcessError:
+        if output is not None:
+            wyvern_diagnosis(output, prepared)
+        raise
     state = json.loads(run("docker", "exec", HOST, "cat", HOST_ROOT + "/installation.json"))
     body = run("docker", "exec", HOST, "cat", HOST_ROOT + "/mastermind-release.json")
     manifest = json.loads(body)
@@ -346,7 +405,7 @@ def main():
     (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result), flush=True)
     if manifests:
-        installed, saturn = install(args.stage, manifests, result, saturn_release)
+        installed, saturn = install(args.stage, manifests, result, saturn_release, output=args.output)
         (args.output / "install.json").write_text(json.dumps(installed, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(installed), flush=True)
         if args.spool_transport:
