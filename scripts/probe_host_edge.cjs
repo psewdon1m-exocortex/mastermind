@@ -38,6 +38,18 @@ function checkDeclaredSize(route, method, size) {
   const health=await request('/healthz');assert.equal(health.http,200);assert.deepEqual(JSON.parse(health.text),{status:'ok'});
   for(const name of ['x-robots-tag','referrer-policy','x-content-type-options','strict-transport-security'])assert.ok(health.headers[name]);
   results.push('minimal public liveness and security headers');
+
+  for (const route of ['/shared', '/shares']) {
+    const shell = await request(route);
+    assert.equal(shell.http, 200, route);
+    assert.match(shell.headers['content-type'], /^text\/html/, route);
+  }
+  for (const asset of ['/assets/brand-mark.png', '/assets/favicon-32.png']) {
+    const image = await request(asset);
+    assert.equal(image.http, 200, asset);
+    assert.match(image.headers['content-type'], /^image\/png/, asset);
+  }
+  results.push('canonical Shared deep link, legacy alias and root-relative images load through HTTPS');
   for(const route of ['/readyz','/internal/status','/api/internal/neptune/backup','/v1/status','/openapi.json','/docs','/metrics','/.env','/sitemap.xml']){
     assert.equal((await request(route)).http,404,route);
   }
