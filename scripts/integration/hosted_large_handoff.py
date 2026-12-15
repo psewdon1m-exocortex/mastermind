@@ -7,6 +7,8 @@ from hosted_signed_bootstrap import HOST, HOST_ROOT, PROJECT, run
 
 MINIMUM_BYTES = 350 * 1024**2
 LIMIT_BYTES = 512 * 1024**2
+# Core reserves four copies of its estimate, including a 16 MiB baseline, plus 32 MiB.
+MINIMUM_STAGING_BYTES = (MINIMUM_BYTES + 16 * 1024**2) * 4 + 32 * 1024**2
 LARGE_ATTACHMENT = "/data/vault/current/Host qualification.bin"
 CONFIGURE = r"""
 import hashlib
@@ -70,10 +72,14 @@ def seed_large_handoff(output, installed):
     run("docker", "exec", HOST, "docker", "compose", "--env-file", HOST_ROOT + "/.env",
         "--project-directory", HOST_ROOT, "-f", HOST_ROOT + "/compose.production.yaml",
         "up", "-d", "--no-deps", "--force-recreate", "--no-build", "core", timeout=160)
+    run("docker", "exec", HOST, "curl", "--fail", "--silent", "--show-error", "--retry", "6",
+        "--retry-connrefused", "--retry-max-time", "45", "--max-time", "6",
+        "http://127.0.0.1:18390/readyz", timeout=55)
     local = ("docker", "exec", HOST, "docker", "exec", "mastermind-core-1")
     filesystem, blocks, block_size = run(*local, "stat", "-f", "-c", "%T %a %S", "/run/mastermind-update").split()
-    if filesystem != "tmpfs" or int(blocks) * int(block_size) < LIMIT_BYTES:
-        raise ValueError("Core must stage the declared limit on its verified private tmpfs")
+    free_bytes = int(blocks) * int(block_size)
+    if filesystem != "tmpfs" or free_bytes < MINIMUM_STAGING_BYTES:
+        raise ValueError("Core needs enough verified private tmpfs for the snapshot and packing files")
     actual = run(*local, "printenv", "MASTERMIND_MAX_UPDATE_BYTES").strip()
     if actual != str(LIMIT_BYTES):
         raise ValueError("The installed container did not adopt the explicit 512 MiB profile")
@@ -82,6 +88,7 @@ def seed_large_handoff(output, installed):
     if (evidence["fixture"] != Path(LARGE_ATTACHMENT).name or evidence["size"] != MINIMUM_BYTES
             or not re.fullmatch(r"[a-f0-9]{64}", evidence["sha256"])):
         raise ValueError("The generated test attachment does not match the declared profile")
+    evidence["staging_free_bytes"] = free_bytes
     (output / "large-seed.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     return evidence
 
