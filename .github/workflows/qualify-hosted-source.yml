@@ -1,125 +1,23 @@
-name: Transfer reviewed qualification
-on:
-  workflow_dispatch:
-    inputs:
-      revision:
-        required: true
-        type: string
-      archive_sha256:
-        type: string
-      draft_tag:
-        type: string
-      verify_access_only:
-        type: boolean
-        default: false
+name: Retire the disposable empty registry seed
+on: workflow_dispatch
 permissions: {}
 jobs:
-  transfer:
+  cleanup:
     if: github.repository == 'psewdon1m-exocortex/mastermind' && github.ref_name == 'codex/mastermind-qualification-transport'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    environment: mastermind-qualification-transport
+    timeout-minutes: 5
     permissions:
-      contents: write
       packages: write
-    env:
-      REVISION: ${{ inputs.revision }}
-      ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
-      DRAFT_TAG: ${{ inputs.draft_tag }}
-      GH_TOKEN: ${{ github.token }}
-      PACKAGE: ghcr.io/psewdon1m-exocortex/mastermind/qualification
-      METADATA: orgs/psewdon1m-exocortex/packages/container/mastermind%2Fqualification
     steps:
-      - name: Confirm exact main and prepare the private registry package
-        shell: bash
-        run: |
-          umask 077
-          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
-          main=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main)
-          [[ "${main%%$'\t'*}" == "$REVISION" ]]
-          export DOCKER_CONFIG="$RUNNER_TEMP/qualification-docker"
-          printf 'DOCKER_CONFIG=%s\n' "$DOCKER_CONFIG" >> "$GITHUB_ENV"
-          mkdir -m 700 "$DOCKER_CONFIG"
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
-          set +e
-          metadata=$(gh api --include "$METADATA" 2>/dev/null)
-          status=$?
-          set -e
-          if (( status )); then
-            [[ "$metadata" =~ ^HTTP/[^[:space:]]+[[:space:]]404[[:space:]] ]]
-            seed=$(mktemp -d "$RUNNER_TEMP/qualification-seed.XXXXXXXX")
-            printf 'FROM scratch\nLABEL org.opencontainers.image.source=https://github.com/psewdon1m-exocortex/mastermind\n' > "$seed/Dockerfile"
-            docker build --platform linux/amd64 -t "$PACKAGE:initial-private-package" "$seed"
-            docker push "$PACKAGE:initial-private-package"
-          fi
-          for retry in 1 2 3 4 5; do
-            visibility=$(gh api "$METADATA" --jq .visibility) && break
-            sleep 3
-          done
-          [[ "$visibility" == private ]]
-          printf 'PASS repository Actions token can use the private qualification package\n'
-      - name: Retrieve the encrypted draft asset for exact main
-        if: ${{ !inputs.verify_access_only }}
-        shell: bash
-        run: |
-          umask 077
-          [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          [[ "$DRAFT_TAG" == "qualification-transfer-${REVISION:0:12}" ]]
-          gh release view "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
-            jq -e '.isDraft and (.assets | length == 1 and .[0].name == "qualification.tar.gz.sealed")' >/dev/null
-          gh release download "$DRAFT_TAG" --repo "$GITHUB_REPOSITORY" --pattern qualification.tar.gz.sealed --dir "$RUNNER_TEMP"
-          [[ $(stat -c %s "$RUNNER_TEMP/qualification.tar.gz.sealed") -le 1073741852 ]]
-      - name: Authenticate the archive and transfer it to the private package
-        if: ${{ !inputs.verify_access_only }}
+      - name: Remove the package only if it contains just the exact empty seed
         shell: bash
         env:
-          TRANSFER_KEY: ${{ secrets.MASTERMIND_QUALIFICATION_TRANSFER_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          umask 077
-          work=$(mktemp -d "$RUNNER_TEMP/qualification.XXXXXXXX")
-          trap 'rm -rf -- "$work" "$RUNNER_TEMP/qualification.tar.gz.sealed"' EXIT
-          [[ $(gh api "$METADATA" --jq .visibility) == private ]]
-          node --input-type=module - "$work/qualification.tar.gz" <<'NODE'
-          import { createDecipheriv } from 'node:crypto';
-          import { createReadStream, createWriteStream, openSync, fstatSync, readSync, closeSync } from 'node:fs';
-          import { pipeline } from 'node:stream/promises';
-          const key = process.env.TRANSFER_KEY;
-          delete process.env.TRANSFER_KEY;
-          if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('Missing valid transfer key');
-          const file = process.env.RUNNER_TEMP + '/qualification.tar.gz.sealed';
-          const fd = openSync(file, 'r');
-          const size = fstatSync(fd).size;
-          if (size <= 28 || size > 1073741852) throw new Error('Invalid transfer length');
-          const nonce = Buffer.alloc(12);
-          const tag = Buffer.alloc(16);
-          if (readSync(fd, nonce, 0, 12, 0) !== 12 || readSync(fd, tag, 0, 16, size - 16) !== 16)
-            throw new Error('Truncated transfer');
-          closeSync(fd);
-          const clear = createDecipheriv('aes-256-gcm', Buffer.from(key, 'hex'), nonce);
-          clear.setAAD(Buffer.from(process.env.REVISION, 'ascii'));
-          clear.setAuthTag(tag);
-          await pipeline(createReadStream(file, {start: 12, end: size - 17}), clear,
-                         createWriteStream(process.argv[2], {flags: 'wx', mode: 0o600}));
-          NODE
-          unset TRANSFER_KEY
-          printf '%s  %s\n' "$ARCHIVE_SHA256" "$work/qualification.tar.gz" | sha256sum -c -
-          printf 'FROM scratch\nCOPY qualification.tar.gz /qualification.tar.gz\n' > "$work/Dockerfile"
-          printf '*\n!Dockerfile\n!qualification.tar.gz\n' > "$work/.dockerignore"
-          docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$REVISION" \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$PACKAGE:$REVISION" "$work"
-          docker push "$PACKAGE:$REVISION" | tee "$work/push.log"
-          digest=$(awk '$2 == "digest:" {print $3}' "$work/push.log")
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ $(gh api "$METADATA" --jq .visibility) == private ]]
-          {
-            printf 'Qualification image: %s@%s\n' "$PACKAGE" "$digest"
-            printf 'Qualification archive SHA-256: %s\n' "$ARCHIVE_SHA256"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+          path=orgs/psewdon1m-exocortex/packages/container/mastermind%2Fqualification
+          [[ $(gh api "$path" --jq .visibility) == public ]]
+          versions=$(gh api "$path/versions?per_page=100")
+          jq -e 'length == 1 and .[0].name == "sha256:07ad1aeeb5419c34d0ab00a679f4596f7f2baf787e062293fc22f016ef4deaac" and .[0].metadata.container.tags == ["initial-private-package"]' <<< "$versions"
+          gh api --method DELETE "$path"
+          printf 'Removed the synthetic empty package\n'
 
-      - name: Clear the temporary registry session
-        if: always()
-        shell: bash
-        run: |
-          if [[ "${DOCKER_CONFIG:-}" == "$RUNNER_TEMP/qualification-docker" ]]; then
-            rm -rf -- "$DOCKER_CONFIG"
-          fi
