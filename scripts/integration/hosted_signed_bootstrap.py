@@ -321,6 +321,7 @@ def install(stage, manifests, prepared, saturn_release=None, *, output=None):
     run("docker", "exec", HOST, "python3", "-c", r"""
 import json
 import os
+import secrets
 import socket
 import sys
 from pathlib import Path
@@ -332,10 +333,14 @@ from install import update_env
 
 assert json.loads((root / 'installation.json').read_bytes())['state'] == 'PREPARED'
 fixture = Path('/opt/mastermind-qualification-producers')
-update_env(root / '.env', {
+env_file = root / '.env'
+inputs = {
     'KERNEL_URL': 'https://' + sys.argv[1], 'MASTERMIND_PUBLIC_URL': 'https://mastermind.qualification.test',
     'KERNEL_TOKEN_FILE': str(fixture / 'kernel.token'), 'TRUST_CA_FILE': str(fixture / 'producers.crt'),
-})
+}
+if '\nMASTERMIND_ACCESS_KEY=\n' in env_file.read_text():
+    inputs['MASTERMIND_ACCESS_KEY'] = '  qualification-' + secrets.token_urlsafe(24) + '-é  '
+update_env(env_file, inputs)
 with Path('/etc/hosts').open('a') as hosts:
     hosts.write('\n172.31.0.2 kernel.mastermind.test volt.mastermind.test chronos.mastermind.test\n'
                 '172.31.0.3 registry.mastermind.test\n')
@@ -375,6 +380,8 @@ assert hashlib.sha256(manifest.read_bytes()).hexdigest() == sys.argv[1]
 installation = root / 'installation.json'
 env_file = root / '.env'
 secret = root / 'secrets/core/kernel_token'
+owner = root / 'secrets/core/bootstrap_access_key'
+owner_before = owner.exists()
 before = installation.read_bytes(), env_file.read_bytes()
 assert json.loads(before[0])['state'] == 'PREPARED' and not secret.exists()
 def owned_containers():
@@ -394,7 +401,7 @@ known_causes = {
     'CONFIGURATION': ('invalid origin', 'Invalid canonical', 'ZoneInfo', 'absolute root-owned file',
                       'root-owned and private', 'exact HTTP header token', 'immutable image lock'),
     'TRUST': ('differs from signed inventory', 'signature verification', 'Environment release lock'),
-    'DOCKER': ('docker info', 'docker compose', 'Docker daemon', 'unsupported port'),
+    'DOCKER': ('Host command failed: docker', 'check Docker availability', 'validate prepared Compose'),
     'PROFILE': ('privilege profile', 'unsupported port', 'required credential or agent directory',
                 'crosses a data boundary'),
     'INSTALL_LOCK': ('mastermind-install.lock', 'Resource temporarily unavailable'),
@@ -404,7 +411,7 @@ diagnosis = [code for code, markers in known_causes.items()
              if any(marker in failed_output for marker in markers)]
 containers = owned_containers().splitlines()
 changed = before != (installation.read_bytes(), env_file.read_bytes())
-credential = secret.exists()
+credential = secret.exists() or owner.exists() != owner_before
 passed = attempt.returncode == 1 and expected in failed_output and not any((changed, credential, containers))
 print(json.dumps({'status': 'PASS' if passed else 'FAIL', 'owner': 'separate disposable host listener',
                   'address': '127.0.0.1:18390', 'credential_write': credential,
