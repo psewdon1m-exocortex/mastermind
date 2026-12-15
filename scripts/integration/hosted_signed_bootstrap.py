@@ -418,6 +418,46 @@ print(json.dumps({'status': 'PASS', 'owner': 'separate disposable host listener'
             "producers": {role: {"version": version, "image": image} for role, (version, image) in manifests.items()}}
     if saturn_release:
         receipt["producers"]["saturn"] = saturn_release
+
+    if output is not None:
+        mounts = json.loads(run("docker", "exec", HOST, "python3", "-c", r"""
+import json
+import os
+import socket
+import stat
+import subprocess
+from pathlib import Path
+
+assert socket.gethostname() == 'mastermind-qualification-host'
+pid = subprocess.check_output(
+    ['systemctl', 'show', '--property=MainPID', '--value', 'updater.service'], text=True, timeout=10,
+).strip()
+assert pid.isdigit() and int(pid) > 1
+namespace_root = Path('/proc') / pid / 'root'
+observed = []
+for name in ('/run/exocortex', '/run/neptune', '/run/gryphon', '/run/wyvern', '/etc/exocortex',
+             '/opt/exocortex'):
+    visible = namespace_root / name.removeprefix('/')
+    try:
+        host_state, updater_state = Path(name).stat(), visible.stat()
+        is_read_only = bool(os.statvfs(visible).f_flag & os.ST_RDONLY)
+    except OSError as error:
+        observed.append({'path': name, 'status': 'FAIL', 'errno': error.errno})
+        continue
+    same_inode = (updater_state.st_dev, updater_state.st_ino) == (host_state.st_dev, host_state.st_ino)
+    status = 'PASS' if stat.S_ISDIR(updater_state.st_mode) and same_inode and not is_read_only else 'FAIL'
+    observed.append({'path': name, 'status': status, 'same_inode': same_inode, 'read_only': is_read_only,
+                     'uid': updater_state.st_uid, 'gid': updater_state.st_gid,
+                     'mode': oct(stat.S_IMODE(updater_state.st_mode))})
+overall = 'PASS' if all(item['status'] == 'PASS' for item in observed) else 'FAIL'
+print(json.dumps({'status': overall, 'context': 'effective updater MainPID mount namespace',
+                  'scope': 'host directories used by the installed Mastermind dependency profile',
+                  'paths': observed}))
+""", timeout=40))
+        mounts.update(revision=receipt["revision"], manifest_sha256=receipt["manifest_sha256"],
+                      components=receipt["components"])
+        (output / "updater-mount-context.json").write_text(json.dumps(mounts, indent=2) + "\n",
+                                                          encoding="utf-8")
     return receipt, saturn
 
 
