@@ -71,9 +71,9 @@ def seed_large_handoff(output, installed):
     run("docker", "exec", HOST, "systemctl", "reload", "nginx")
     run("docker", "exec", HOST, "docker", "compose", "--env-file", HOST_ROOT + "/.env",
         "--project-directory", HOST_ROOT, "-f", HOST_ROOT + "/compose.production.yaml",
-        "up", "-d", "--no-deps", "--force-recreate", "--no-build", "core", timeout=160)
+        "up", "-d", "--no-deps", "--force-recreate", "--no-build", "--wait", "--wait-timeout", "120", "core", timeout=160)
     run("docker", "exec", HOST, "curl", "--fail", "--silent", "--show-error", "--retry", "6",
-        "--retry-connrefused", "--retry-max-time", "45", "--max-time", "6",
+        "--retry-all-errors", "--retry-max-time", "45", "--max-time", "6",
         "http://127.0.0.1:18390/readyz", timeout=55)
     local = ("docker", "exec", HOST, "docker", "exec", "mastermind-core-1")
     filesystem, blocks, block_size = run(*local, "stat", "-f", "-c", "%T %a %S", "/run/mastermind-update").split()
