@@ -378,6 +378,41 @@ def test_production_compose_enforces_principals_and_loopback(tmp_path, release_t
             installer.validate_profile(candidate, images, tmp_path)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux listener ownership preflight")
+@pytest.mark.parametrize("owner", ("native", "foreign-compose", "current-compose", "current-compose-with-native-conflict"))
+def test_host_port_preflight_checks_the_live_listener(tmp_path, release_tools, monkeypatch, owner):
+    import socket
+
+    _, installer, _ = release_tools
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        rendered = {"name": "mastermind", "services": {"core": {"ports": [
+            {"host_ip": "127.0.0.1", "published": str(port), "target": 18390},
+        ]}}}
+
+        def run(args, **kwargs):
+            if args[:2] == ["docker", "ps"]:
+                assert args == ["docker", "ps", "--quiet"]
+                return "" if owner == "native" else "compose-container\n"
+            if args[:2] == ["docker", "inspect"]:
+                target = "18390/tcp" if owner.startswith("current-compose") else "4000/tcp"
+                ports = {target: [{"HostIp": "127.0.0.1", "HostPort": str(port)}]}
+                service = "core" if owner.startswith("current-compose") else "another"
+                return "\t".join(map(json.dumps, (ports, "mastermind", service, str(tmp_path))))
+            assert args[0] == "ss"
+            process = "docker-proxy" if owner == "current-compose" else "python3"
+            return f'LISTEN 0 4096 127.0.0.1:{port} 0.0.0.0:* users:(("{process}",pid=123,fd=4))'
+
+        monkeypatch.setattr(installer, "run", run)
+        if owner == "current-compose":
+            installer.validate_host_binding(rendered, tmp_path)
+        else:
+            with pytest.raises(ValueError, match=rf"[Hh]ost port 127\.0\.0\.1:{port}"):
+                installer.validate_host_binding(rendered, tmp_path)
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="POSIX umask qualification")
 def test_preparation_enforces_directory_and_file_modes_under_restrictive_umask(tmp_path, release_tools, monkeypatch):
     import os

@@ -28,6 +28,10 @@ Then run `sudo mastermind-install install`. The installer validates immutable lo
 `secrets/core`, `secrets/runtime`, `secrets/worker` are root-owned directories with group 10001 traversal and explicitly enforced mode 0750, including under `umask 077`. Credential files are root:10001 mode 0640. Each container receives only its own read-only directory. Servitor and Servitor Backup Unix socket directories are mounted only in Core with their actual group IDs. No application container receives the Docker socket, host network, privileged mode or a writable root filesystem.
 
 The installer owns `mastermind_core-data`, `mastermind_vault-data`, `mastermind_runtime-data`, `mastermind_work-data`; foreign volumes using those names cause refusal. The single application listener is `127.0.0.1:18390`. Runtime and Worker ports have no host mappings.
+Before changing the deployment, the installer compares the rendered Core binding
+with Docker port allocations and checks the local listener. A reinstall accepts
+the existing Core binding for the same Compose project and directory. The Linux
+host uses `ss` from iproute2 to identify its existing Docker proxy.
 
 Runtime also joins its own `runtime-egress` bridge so Obsidian can resolve and
 download community themes/plugins and use the owner's configured integrations.

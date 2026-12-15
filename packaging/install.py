@@ -1,5 +1,6 @@
 """Own-service installer; preparation never starts containers or edits ingress."""
 import argparse
+import errno
 import http.client
 import json
 import os
@@ -236,6 +237,50 @@ def validate_profile(rendered, images, directory):
             raise ValueError("A required credential or agent directory is missing")
 
 
+def validate_host_binding(rendered, directory):
+    binding = rendered["services"]["core"]["ports"][0]
+    address, port = binding["host_ip"], int(binding["published"])
+    endpoint = f"{address}:{port}"
+    occupied = f"Host port {endpoint} is already in use by another deployment"
+    container_ids = run(["docker", "ps", "--quiet"], capture=True, timeout=15).split()
+    owned = False
+    label_names = ("project", "service", "project.working_dir")
+    template = "\t".join(["{{json .NetworkSettings.Ports}}", *(
+        '{{json (index .Config.Labels "com.docker.compose.' + label + '")}}' for label in label_names
+    )])
+    published = run(["docker", "inspect", "--type=container", "--format", template, *container_ids],
+                    capture=True, timeout=15) if container_ids else ""
+    for row in published.splitlines():
+        ports, project, service, working_dir = map(json.loads, row.split("\t"))
+        conflicts = [(target, public["HostIp"]) for target, publications in (ports or {}).items()
+                     for public in publications or [] if public["HostPort"] == str(port)
+                     and public["HostIp"] in {address, "0.0.0.0", "::", ""}]
+        if not conflicts:
+            continue
+        if (owned or conflicts != [(f"{binding['target']}/tcp", address)]
+                or (project, service, working_dir) != (rendered["name"], "core", str(directory))):
+            raise ValueError(occupied)
+        owned = True
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((address, port))
+            return
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise ValueError(f"Cannot check host port {endpoint}: {error.strerror}") from error
+            if not owned:
+                raise ValueError(occupied) from error
+    # With userland proxy enabled, our own running Core occupies the port.
+    # A separately bound listener still conflicts if Docker publishes via NAT.
+    sockets = run(["ss", "-H", "-ltnp", f"( sport = :{port} )"], capture=True, timeout=15)
+    overlaps = [fields for row in sockets.splitlines() if len(fields := row.split(maxsplit=5)) >= 5
+                and fields[3] in {endpoint, f"0.0.0.0:{port}", f"*:{port}", f"[::]:{port}"}]
+    if (len(overlaps) != 1 or len(overlaps[0]) != 6 or overlaps[0][3] != endpoint
+            or '("docker-proxy",' not in overlaps[0][5]):
+        raise ValueError(occupied)
+
+
 def install(directory):
     if directory != ROOT or platform.machine() != "x86_64":
         raise ValueError("The qualified production profile requires /opt/exocortex/mastermind on Linux amd64")
@@ -268,11 +313,14 @@ def install(directory):
     token = regular(token_path, 128*1024).decode("utf-8")
     if not token or any(ord(c) < 33 or ord(c) > 126 or c in "'\"$`" for c in token):
         raise ValueError("Kernel machine credential must be an exact HTTP header token without a trailing newline")
+    run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=15)
+    rendered = json.loads(compose(directory, "config", "--format", "json", capture=True))
+    validate_profile(rendered, manifest["mastermind"]["components"], directory)
+    validate_host_binding(rendered, directory)
     write(directory/"secrets/core/kernel_token", token, mode=0o640, gid=10001)
     ca_path = Path(config.get("TRUST_CA_FILE") or "/etc/ssl/certs/ca-certificates.crt")
     write(directory/"secrets/core/trust_ca.crt", regular(ca_path, 2*1024**2), mode=0o644)
     update_env(directory/".env", {"KERNEL_SERVICE_TOKEN": token})
-    run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=15)
     # Exact images are pulled before any container or database is changed.
     for image in manifest["mastermind"]["components"].values():
         run(["docker", "pull", image], timeout=1800)
