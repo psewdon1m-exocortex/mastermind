@@ -12,9 +12,9 @@ import time
 import uuid
 from pathlib import Path
 
+from component_inputs import check as check_component_inputs
 from docker_paths import bind_path
 from image_candidate import reuse
-from component_inputs import check as check_component_inputs
 from validate_repository import versions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,8 +83,8 @@ def main():
         for path in sorted((ROOT / "scripts").glob("*.cjs")):
             run("syntax-" + path.stem, ["node", "--check", str(path)])
         if args.component_inputs:
-            if not args.images or args.reuse_images:
-                raise ValueError("Published module inputs require a fresh image build")
+            if not (args.images or args.reuse_images):
+                raise ValueError("Published module inputs require image verification")
             args.component_inputs = args.component_inputs.resolve()
             run("published-components", [sys.executable, "scripts/component_inputs.py", "check",
                                          "--output", str(args.component_inputs)])
@@ -100,12 +100,14 @@ def main():
             bridge = ROOT / "bridge/dist"
         shutil.copytree(bridge, source / "bridge/dist")
         if args.images or args.reuse_images:
-            run("offline-model", [sys.executable, "scripts/fetch_embedding_model.py"])
-            run("offline-curator", [sys.executable, "scripts/fetch_curator_model.py"])
             images = {}
             if args.reuse_images:
-                images, result["image_reuse"] = reuse(ROOT, args.reuse_images, revision)
+                images, result["image_reuse"] = reuse(ROOT, args.reuse_images, revision,
+                                                      component_inputs=result.get("component_inputs"))
                 print("PASS unchanged source inputs and original OCI-to-image identity", flush=True)
+            else:
+                run("offline-model", [sys.executable, "scripts/fetch_embedding_model.py"])
+                run("offline-curator", [sys.executable, "scripts/fetch_curator_model.py"])
             for component in (() if args.reuse_images else ("core", "runtime", "worker")):
                 tag = "mastermind-" + component + ":ci-" + revision[:12]
                 command = ["docker", "build", "-f", "Dockerfile" + ("" if component == "core" else "." + component), "-t", tag]
@@ -167,7 +169,7 @@ def main():
             run("secret-history", [*scan, "git", "/repo", "--config", "/repo/.gitleaks.toml", "--redact", "--no-banner", "--log-opts=--all"])
             run("secret-source", [*scan, "dir", "/source", "--config", "/repo/.gitleaks.toml", "--redact", "--no-banner"])
         result["status"] = "PASS"
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, TypeError, KeyError, tarfile.TarError, subprocess.SubprocessError) as error:
         result.update(status="FAIL", reason=str(error))
     (output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(result["status"] + " CI " + revision, flush=True)
