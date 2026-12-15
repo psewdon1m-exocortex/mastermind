@@ -31,7 +31,8 @@ new_rule = old_rule.replace(b'128m;', limit.encode() + b';')
 
 def ordinary(path):
     meta = path.lstat()
-    assert stat.S_ISREG(meta.st_mode) and meta.st_uid == 0 and meta.st_nlink == 1
+    if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_nlink != 1:
+        raise ValueError(f"Expected one root-owned regular file for the owned profile: {path.name}")
     return meta
 
 def write(path, value, mode):

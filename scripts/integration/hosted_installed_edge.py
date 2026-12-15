@@ -42,7 +42,10 @@ def exercise_edge(stage, output, installed):
     run("docker", "exec", HOST, "install", "-d", "-m", "0700", TLS_ROOT)
     for path in (cert, key):
         run("docker", "cp", str(path), f"{HOST}:{TLS_ROOT}/{path.name}")
-    run("docker", "cp", str(configuration), f"{HOST}:/etc/nginx/conf.d/{configuration.name}")
+    staged_configuration = f"{TLS_ROOT}/{configuration.name}"
+    run("docker", "cp", str(configuration), f"{HOST}:{staged_configuration}")
+    run("docker", "exec", HOST, "install", "-T", "-m", "0644", "-o", "0", "-g", "0", staged_configuration,
+        f"/etc/nginx/conf.d/{configuration.name}")
     run("docker", "exec", HOST, "cp", HOST_ROOT + "/packaging/nginx/mastermind-http.conf",
         "/etc/nginx/conf.d/00-mastermind-http.conf")
     run("docker", "exec", HOST, "nginx", "-t")
