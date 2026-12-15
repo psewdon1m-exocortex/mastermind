@@ -1,5 +1,7 @@
 import hashlib
 import json
+import socket
+import ssl
 
 import httpx
 import pytest
@@ -73,6 +75,35 @@ def test_untrusted_register_responses_are_bounded_and_do_not_replace_cache(fault
     with pytest.raises(DomainError):
         kernel.resolve([SHELL_BINDINGS["chronos_service_token"]])
     assert kernel.cache == {}
+
+
+@pytest.mark.parametrize(("fault", "code", "default_code"), [
+    (socket.gaierror(socket.EAI_NONAME, "private fixture details"), "KERNEL_DNS", "KERNEL_UNAVAILABLE"),
+    (ssl.SSLCertVerificationError("private fixture details"), "KERNEL_TLS", "KERNEL_UNAVAILABLE"),
+    (httpx.ConnectTimeout("private fixture details"), "KERNEL_TIMEOUT", "KERNEL_UNAVAILABLE"),
+    (httpx.ConnectError("private fixture details"), "KERNEL_NETWORK", "KERNEL_UNAVAILABLE"),
+    (401, "KERNEL_AUTHENTICATION", "DEPENDENCY_UNAVAILABLE"),
+    (403, "KERNEL_SCOPE", "DEPENDENCY_UNAVAILABLE"),
+    (404, "KERNEL_ROUTE", "DEPENDENCY_UNAVAILABLE"),
+    (200, "KERNEL_RESPONSE_INVALID", "KERNEL_UNAVAILABLE"),
+])
+def test_register_diagnoses_operator_failures_without_echoing_private_details(fault, code, default_code):
+    def handler(request):
+        if isinstance(fault, httpx.HTTPError):
+            raise fault
+        if isinstance(fault, OSError):
+            raise httpx.ConnectError("private fixture details") from fault
+        return httpx.Response(fault, json={"schema": "private fixture details"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        kernel = Kernel("https://kernel.test", lambda: "fixture-credential", client=client)
+        for diagnose, expected_code in ((False, default_code), (True, code)):
+            with pytest.raises(DomainError) as raised:
+                kernel.resolve([SHELL_BINDINGS["chronos_service_token"]], fresh=True, diagnose=diagnose)
+            assert raised.value.status == 503 and raised.value.code == kernel.failure == expected_code
+            assert "private fixture details" not in str(raised.value)
+            assert "fixture-credential" not in str(raised.value)
+            assert kernel.cache == {}
 
 
 @pytest.mark.parametrize("origin", ["http://external.test", "https://user@host.test", "https://host.test/path",

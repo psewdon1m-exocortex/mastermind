@@ -4,6 +4,8 @@ import hmac
 import ipaddress
 import json
 import re
+import socket
+import ssl
 import threading
 import time
 from urllib.parse import urlsplit
@@ -16,6 +18,11 @@ from .errors import DomainError
 REFERENCE = re.compile(r"volt://[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/[1-5]", re.IGNORECASE)
 KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*")
 MAX_RESPONSE = 1024 * 1024
+REGISTER_HTTP_ERRORS = {
+    401: ("KERNEL_AUTHENTICATION", "Kernel rejected the service credential. Verify the active machine credential."),
+    403: ("KERNEL_SCOPE", "Kernel denied Register access. Check the machine principal and its permitted keys."),
+    404: ("KERNEL_ROUTE", "Kernel did not recognize the Register route. Check the URL and installed Kernel version."),
+}
 
 
 def checked_origin(value, *, loopback=True):
@@ -57,6 +64,18 @@ def bounded_response(response, limit=MAX_RESPONSE):
         raise DomainError("DEPENDENCY_INVALID", "The configured service returned invalid data.", 503) from None
 
 
+def register_transport_error(error):
+    if isinstance(error, httpx.TimeoutException):
+        return DomainError("KERNEL_TIMEOUT", "Kernel did not respond in time. Check connectivity and service health.", 503)
+    while error is not None:
+        if isinstance(error, socket.gaierror):
+            return DomainError("KERNEL_DNS", "The Kernel hostname could not be resolved. Check its DNS record.", 503)
+        if isinstance(error, ssl.SSLError):
+            return DomainError("KERNEL_TLS", "The TLS connection to Kernel failed. Check the hostname and certificate trust.", 503)
+        error = error.__cause__
+    return DomainError("KERNEL_NETWORK", "Kernel could not be reached. Check its URL and network connectivity.", 503)
+
+
 class Kernel:
     def __init__(self, origin, token, *, client=None, clock=time.monotonic, ttl=60):
         self.origin = checked_origin(origin) if origin else None
@@ -78,9 +97,12 @@ class Kernel:
         with self.lock:
             self.cache.clear()
 
-    def _json(self, method, route, token, body=None):
+    def _json(self, method, route, token, body=None, *, diagnose=False):
         with self.client.stream(method, self.origin + route, headers={"Authorization": "Bearer " + token, "Accept-Encoding": "identity"},
                                 **({"json": body} if body is not None else {})) as response:
+            diagnosis = REGISTER_HTTP_ERRORS.get(response.status_code) if diagnose else None
+            if diagnosis:
+                raise DomainError(*diagnosis, 503)
             return bounded_response(response)
 
     @staticmethod
@@ -112,7 +134,7 @@ class Kernel:
             raise ValueError
         return leaves
 
-    def resolve(self, keys, *, fresh=False):
+    def resolve(self, keys, *, fresh=False, diagnose=False):
         keys = tuple(dict.fromkeys(keys))
         if not 1 <= len(keys) <= 20 or any(not isinstance(key, str) or len(key) > 128 or not KEY.fullmatch(key) for key in keys):
             raise DomainError("REGISTER_KEYS_INVALID", "The requested configuration keys are invalid.", 422)
@@ -125,10 +147,10 @@ class Kernel:
                 if not self.origin:
                     raise DomainError("KERNEL_NOT_CONFIGURED", "Kernel is not configured.", 503)
                 token = self.token()
-                references = self.validate_snapshot(self._json("GET", "/api/v1/register/snapshot", token))
+                references = self.validate_snapshot(self._json("GET", "/api/v1/register/snapshot", token, diagnose=diagnose))
                 if any(key not in references for key in keys):
                     raise DomainError("REGISTER_KEY_MISSING", "A required shell configuration binding is missing.", 503)
-                data = self._json("POST", "/api/v1/register/resolve", token, {"keys": keys})
+                data = self._json("POST", "/api/v1/register/resolve", token, {"keys": keys}, diagnose=diagnose)
                 if not isinstance(data, dict) or data.get("schema") != "exocortex.register.resolution.v1":
                     raise ValueError
                 values = data["values"]
@@ -152,9 +174,16 @@ class Kernel:
             except DomainError as error:
                 self.failure = error.code
                 raise
-            except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError, RecursionError):
-                self.failure = "KERNEL_UNAVAILABLE"
-                raise DomainError(self.failure, "Kernel could not resolve the required configuration.", 503) from None
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError, RecursionError) as error:
+                failure = DomainError("KERNEL_UNAVAILABLE", "Kernel could not resolve the required configuration.", 503)
+                if diagnose:
+                    if isinstance(error, (httpx.HTTPError, OSError)):
+                        failure = register_transport_error(error)
+                    else:
+                        failure = DomainError("KERNEL_RESPONSE_INVALID",
+                                              "Kernel returned an invalid Register response. Check its version and configuration.", 503)
+                self.failure = failure.code
+                raise failure from None
 
     def management_url(self, service):
         if service not in ("wyvern", "gryphon"):

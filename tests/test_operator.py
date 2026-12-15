@@ -1,6 +1,7 @@
 from datetime import datetime
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from test_api import api as api_fixture
 from test_api import authenticate
@@ -56,6 +57,29 @@ def test_shell_settings_authority_conflicts_and_authentication(api):
     assert client.get('/api/appearance').json() == {"accent": "#62FF8C"}
     assert client.patch('/api/owner/settings', json={"revision": 0, "accent": "#FFFFFF"}).status_code == 409
     assert service.state.setting('shell')['accent'] == '#62FF8C'
+
+
+def test_kernel_connection_reports_safe_diagnosis_without_saving_failed_change(api, monkeypatch, caplog):
+    client, service = api
+
+    def deny(request):
+        assert request.headers["authorization"] == "Bearer fixture-credential"
+        return httpx.Response(403, json={"error": "private upstream details"})
+
+    path = "/api/owner/connection"
+    assert client.post(path, json={"token": "fixture-credential"}).status_code == 401
+    authenticate(client)
+    original = service.operator.connection()
+    monkeypatch.setattr(service.kernel, "origin", "https://kernel.test")
+    with httpx.Client(transport=httpx.MockTransport(deny)) as peer:
+        monkeypatch.setattr(service.kernel, "client", peer)
+        response = client.post(path, json={"token": "fixture-credential"})
+        assert response.status_code == 503 and response.json()["error"]["code"] == "KERNEL_SCOPE"
+        assert "permitted keys" in response.json()["error"]["message"]
+    assert "KERNEL_SCOPE" in caplog.text
+    assert all(value not in response.text + caplog.text for value in ("fixture-credential", "private upstream details"))
+    assert service.operator.connection() == {**original, "url": "https://kernel.test", "state": "NOT_VERIFIED"}
+    assert not service.kernel_credential.exists()
 
 
 @pytest.mark.parametrize('value', [

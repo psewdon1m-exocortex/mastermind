@@ -1,4 +1,5 @@
 """Authoritative non-secret Shell preferences, telemetry and owner activity summaries."""
+import logging
 import math
 import os
 import re
@@ -13,6 +14,8 @@ from .errors import DomainError
 from .fs import atomic_write
 from .kernel import Kernel, checked_origin
 from .secret_store import SHELL_BINDINGS
+
+logger = logging.getLogger(__name__)
 
 ORDERS = {
     "navigation": ["dashboard", "vault", "crusher", "shares", "settings"],
@@ -60,7 +63,11 @@ class Operator:
                 raise DomainError("INVALID_CONNECTION", "The replacement service token is invalid.", 422)
             candidate = Kernel(origin, lambda: token, client=self.service.kernel.client)
             # A signed-shape Register snapshot alone does not prove Volt resolution.
-            candidate.resolve([SHELL_BINDINGS["share_pepper_v1"]], fresh=True)
+            try:
+                candidate.resolve([SHELL_BINDINGS["share_pepper_v1"]], fresh=True, diagnose=True)
+            except DomainError as error:
+                logger.warning("Kernel Register connection check failed: %s", error.code)
+                raise
             if "token" in data:
                 # Bootstrap credential exception: outside Vault, backup, SQLite and every public endpoint.
                 # The protected parent is mounted as a directory so atomic rotation is immediately visible.

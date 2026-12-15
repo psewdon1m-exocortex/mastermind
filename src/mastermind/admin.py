@@ -116,7 +116,7 @@ async def doctor(service):
         except Exception as error:  # noqa: BLE001 — one failed dependency must not suppress other diagnostic results
             dependencies[name] = {"status": "FAIL", "code": error.code if isinstance(error, DomainError) else "DEPENDENCY_UNAVAILABLE"}
     def kernel():
-        service.kernel.resolve([SHELL_BINDINGS["share_pepper_v1"]], fresh=True)
+        service.kernel.resolve([SHELL_BINDINGS["share_pepper_v1"]], fresh=True, diagnose=True)
     def chronos():
         try:
             service.chronos.card("t-00000000")
