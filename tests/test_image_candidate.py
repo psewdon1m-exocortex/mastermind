@@ -12,7 +12,7 @@ candidate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(candidate)
 
 
-def archive_fixture(tmp_path, *, platform=None, tamper=False, omit=()):
+def archive_fixture(tmp_path, *, platform=None, tamper=False, omit=(), native_ids=False, ambiguous=False):
     path = tmp_path / "candidate.tar"
     with tarfile.open(path, "w") as archive:
         def write(name, body):
@@ -35,14 +35,20 @@ def archive_fixture(tmp_path, *, platform=None, tamper=False, omit=()):
             image_platform = platform or {"architecture": "amd64", "os": "linux"}
             config = add({**image_platform, "config": {"Env": ["ROLE=" + role]}, "rootfs": {"type": "layers", "diff_ids": []}},
                          alter=tamper and role == "core")
-            images[role] = config["digest"]
             manifest = add({"schemaVersion": 2, "config": {**config, "mediaType": config_type}, "layers": []})
             tagged = {**manifest, "mediaType": manifest_type, "platform": image_platform}
             if role == "runtime":
                 # BuildKit exports image indexes that include a separate unknown-platform attestation.
                 provenance = {**tagged, "platform": {"architecture": "unknown", "os": "unknown"}}
-                index = add({"schemaVersion": 2, "manifests": [provenance, tagged]})
+                entries = [provenance, tagged]
+                if ambiguous:
+                    variant = add({**image_platform, "config": {"Env": ["ROLE=other-runtime"]},
+                                   "rootfs": {"type": "layers", "diff_ids": []}})
+                    alternative = add({"schemaVersion": 2, "config": {**variant, "mediaType": config_type}, "layers": []})
+                    entries.append({**alternative, "mediaType": manifest_type, "platform": image_platform})
+                index = add({"schemaVersion": 2, "manifests": entries})
                 tagged = {**index, "mediaType": index_type}
+            images[role] = tagged["digest"] if native_ids else config["digest"]
             if role not in omit:
                 descriptors.append(tagged)
         write("index.json", json.dumps({"schemaVersion": 2, "manifests": descriptors}).encode())
@@ -66,8 +72,9 @@ def reuse_fixture(tmp_path, **archive_options):
     return record, images, components
 
 
-def test_reuse_resolves_original_docker_ids_from_oci_index(tmp_path, monkeypatch):
-    record, expected, components = reuse_fixture(tmp_path)
+@pytest.mark.parametrize("native_ids", [False, True])
+def test_reuse_resolves_original_docker_ids_from_oci_index(tmp_path, monkeypatch, native_ids):
+    record, expected, components = reuse_fixture(tmp_path, native_ids=native_ids)
     inspected = []
 
     def check(command, **kwargs):
@@ -85,6 +92,7 @@ def test_reuse_resolves_original_docker_ids_from_oci_index(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("arguments", [
     {"tamper": True}, {"platform": {"architecture": "arm64", "os": "linux"}}, {"omit": ("runtime",)},
+    {"native_ids": True, "ambiguous": True},
 ])
 def test_oci_reuse_rejects_modified_unreachable_or_other_platform_images(tmp_path, monkeypatch, arguments):
     record, _, components = reuse_fixture(tmp_path, **arguments)

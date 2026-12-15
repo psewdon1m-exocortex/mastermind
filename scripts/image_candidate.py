@@ -51,34 +51,50 @@ def index_entries(index):
 
 
 def archive_image_ids(archive):
-    """Resolve Linux amd64 image-config digests reachable from the OCI layout."""
-    pending = list(index_entries(metadata(archive, "index.json")))
-    seen, identities = set(), set()
-    while pending:
-        descriptor = pending.pop()
+    """Resolve Docker image IDs backed by verified Linux amd64 archive entries."""
+    identities = set()
+    resolved = {}
+
+    def linux_manifests(descriptor):
         platform = descriptor.get("platform")
         if platform is not None:
             if not isinstance(platform, dict):
                 raise ValueError("Invalid OCI platform descriptor")
             if (platform.get("os"), platform.get("architecture")) != ("linux", "amd64"):
-                continue
+                return set()
         kind = descriptor.get("mediaType")
         if kind not in INDEX_TYPES + MANIFEST_TYPES:
-            continue
+            return set()
         document = blob(archive, descriptor)
-        if descriptor["digest"] in seen:
-            continue
-        seen.add(descriptor["digest"])
+        identity = descriptor["digest"]
+        cache_key = identity, kind
+        if cache_key in resolved:
+            return resolved[cache_key]
+
         if kind in INDEX_TYPES:
-            pending.extend(index_entries(document))
-            continue
-        config = document.get("config")
-        if not isinstance(config, dict):
-            raise TypeError("Invalid OCI image config descriptor")
-        if config.get("mediaType") in CONFIG_TYPES:
-            payload = blob(archive, config)
-            if (payload.get("os"), payload.get("architecture")) == ("linux", "amd64"):
-                identities.add(config["digest"])
+            matches = {match for entry in index_entries(document) for match in linux_manifests(entry)}
+        else:
+            matches = set()
+            config = document.get("config")
+            if not isinstance(config, dict):
+                raise TypeError("Invalid OCI image config descriptor")
+            if config.get("mediaType") in CONFIG_TYPES:
+                payload = blob(archive, config)
+                if (payload.get("os"), payload.get("architecture")) == ("linux", "amd64"):
+                    matches.add((identity, config["digest"]))
+
+        # The containerd image store identifies a manifest or index by its digest.
+        # An index can stand for the tested platform only when its variant is unique.
+        if len(matches) == 1:
+            identities.add(identity)
+        resolved[cache_key] = matches
+        return matches
+
+    try:
+        for entry in index_entries(metadata(archive, "index.json")):
+            identities.update(config for _, config in linux_manifests(entry))
+    except RecursionError:
+        raise ValueError("OCI image index nesting exceeds verification capacity") from None
     return identities
 
 
