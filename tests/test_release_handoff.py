@@ -47,6 +47,36 @@ def test_candidate_archive_is_reproducible_and_binds_revision_and_checksum(hando
     assert (output / "qualification.json").read_bytes() == (directory / "qualification.json").read_bytes()
 
 
+def test_sealed_qualification_authenticates_bytes_key_and_revision_before_extraction(handoff, directory, tmp_path):
+    archive = tmp_path / "qualification.tar.gz"
+    sealed = tmp_path / "qualification.tar.gz.sealed"
+    destination = tmp_path / "unsealed"
+    key = os.urandom(32)
+    (directory / "logs/linux-tests.log").write_bytes(os.urandom(1024 * 1024 + 17))
+    packed = handoff.pack(directory, archive, REVISION)
+    transfer = handoff.seal(archive, sealed, REVISION, key)
+    assert transfer["sha256"] == packed["sha256"]
+    assert transfer["sealed_sha256"] == handoff.digest(sealed)
+    assert transfer["bytes"] == packed["bytes"] + 28
+    ciphertext = bytearray(sealed.read_bytes())
+    ciphertext[20] ^= 1
+    modified = tmp_path / "modified.sealed"
+    modified.write_bytes(ciphertext)
+    for path, revision, wrong_key in (
+        (modified, REVISION, key),
+        (sealed, "c" * 40, key),
+        (sealed, REVISION, os.urandom(32)),
+    ):
+        with pytest.raises(ValueError, match="authentication failed"):
+            handoff.unseal(path, destination, revision, packed["sha256"], wrong_key)
+        assert not destination.exists()
+    with pytest.raises(ValueError, match="SHA-256"):
+        handoff.unseal(sealed, destination, REVISION, "0" * 64, key)
+    assert not destination.exists()
+    handoff.unseal(sealed, destination, REVISION, packed["sha256"], key)
+    assert (destination / "logs/linux-tests.log").read_bytes() == (directory / "logs/linux-tests.log").read_bytes()
+
+
 @pytest.mark.parametrize(("name", "member_type"), [
     ("../escape", tarfile.REGTYPE), ("/absolute", tarfile.REGTYPE),
     ("qualification.json", tarfile.REGTYPE), ("Qualification.json", tarfile.REGTYPE),

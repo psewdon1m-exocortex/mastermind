@@ -1,4 +1,4 @@
-"""Move a qualified candidate to the protected runner as a private GHCR package."""
+"""Move a qualified candidate to a protected release runner."""
 import argparse
 import hashlib
 import json
@@ -142,6 +142,65 @@ def retrieve(reference, repository, revision, checksum, output):
         unpack(archive, output, revision, checksum)
 
 
+def seal(archive, output, revision, key):
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    require(re.fullmatch(r"[a-f0-9]{40}", revision) and len(key) == 32, "Exact revision and a 256-bit handoff key required")
+    info = archive.lstat()
+    require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= MAX_ARCHIVE, "Invalid qualification archive size")
+    nonce = os.urandom(12)
+    encryptor = Cipher(algorithms.AES(key), modes.GCM(nonce)).encryptor()
+    encryptor.authenticate_additional_data(revision.encode("ascii"))
+    with archive.open("rb") as source, output.open("xb") as sealed:
+        try:
+            checksum = hashlib.sha256()
+            sealed.write(nonce)
+            remaining = info.st_size
+            while remaining:
+                chunk = source.read(min(remaining, 1024 * 1024))
+                require(chunk, "Qualification archive was truncated during sealing")
+                checksum.update(chunk)
+                sealed.write(encryptor.update(chunk))
+                remaining -= len(chunk)
+            require(not source.read(1), "Qualification archive grew during sealing")
+            sealed.write(encryptor.finalize())
+            sealed.write(encryptor.tag)
+        except BaseException:
+            sealed.close()
+            output.unlink()
+            raise
+    return {"revision": revision, "sha256": checksum.hexdigest(), "sealed_sha256": digest(output), "bytes": output.stat().st_size}
+
+
+def unseal(sealed, output, revision, checksum, key):
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    require(re.fullmatch(r"[a-f0-9]{40}", revision) and SHA.fullmatch(checksum) and len(key) == 32,
+            "Exact revision, archive SHA-256 and a 256-bit handoff key required")
+    info = sealed.lstat()
+    require(stat.S_ISREG(info.st_mode) and 28 < info.st_size <= MAX_ARCHIVE + 28, "Invalid sealed qualification size")
+    with tempfile.TemporaryDirectory(prefix="mastermind-sealed-", dir=output.parent) as temporary:
+        archive = Path(temporary) / ARCHIVE_NAME
+        with sealed.open("rb") as source, archive.open("xb") as target:
+            nonce = source.read(12)
+            source.seek(-16, os.SEEK_END)
+            decryptor = Cipher(algorithms.AES(key), modes.GCM(nonce, source.read(16))).decryptor()
+            decryptor.authenticate_additional_data(revision.encode("ascii"))
+            source.seek(12)
+            remaining = info.st_size - 28
+            while remaining:
+                chunk = source.read(min(remaining, 1024 * 1024))
+                require(chunk, "Sealed qualification archive was truncated")
+                target.write(decryptor.update(chunk))
+                remaining -= len(chunk)
+            try:
+                target.write(decryptor.finalize())
+            except InvalidTag:
+                raise ValueError("Sealed qualification authentication failed") from None
+        unpack(archive, output, revision, checksum)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -153,13 +212,32 @@ def main():
     for name in ("reference", "repository", "revision", "sha256"):
         fetching.add_argument("--" + name, required=True)
     fetching.add_argument("--output", type=Path, required=True)
+    sealing = commands.add_parser("seal")
+    sealing.add_argument("--archive", type=Path, required=True)
+    sealing.add_argument("--sealed", type=Path, required=True)
+    sealing.add_argument("--revision", required=True)
+    opening = commands.add_parser("unseal")
+    opening.add_argument("--sealed", type=Path, required=True)
+    opening.add_argument("--output", type=Path, required=True)
+    opening.add_argument("--revision", required=True)
+    opening.add_argument("--sha256", required=True)
     args = parser.parse_args()
     try:
         if args.command == "pack":
             print(json.dumps(pack(args.candidate, args.archive, args.revision)))
-        else:
+        elif args.command == "retrieve":
             retrieve(args.reference, args.repository, args.revision, args.sha256, args.output)
             print("PASS imported qualification for " + args.revision)
+        else:
+            encoded = os.environ.pop("MASTERMIND_QUALIFICATION_TRANSFER_KEY", "")
+            require(SHA.fullmatch(encoded), "A one-time sealed qualification key is required")
+            key = bytes.fromhex(encoded)
+            del encoded
+            if args.command == "seal":
+                print(json.dumps(seal(args.archive, args.sealed, args.revision, key)))
+            else:
+                unseal(args.sealed, args.output, args.revision, args.sha256, key)
+                print("PASS authenticated qualification for " + args.revision)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, tarfile.TarError) as error:
         parser.exit(1, f"Qualification handoff failed: {error}\n")
     return 0

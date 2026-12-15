@@ -121,20 +121,33 @@ stable tag is pushed, complete real-host qualification with those registry
 digests. Host tests include `mastermind doctor`, the signed backup worker's
 selected profiles, a group update and rollback.
 
-Scan the completed local qualification directory for secrets before export. Give the build its own empty directory and put just the transport Dockerfile and the packed archive there. Set `REPOSITORY_ROOT` to the checkout, `REVISION` to the qualified commit and `CANDIDATE_DIR` to the evidence directory. Run these commands from the build directory.
+Scan the completed local qualification directory for secrets before export. Set
+`REPOSITORY_ROOT` to the checkout, `REVISION` to the qualified commit and
+`CANDIDATE_DIR` to the evidence directory. Generate a fresh 32-byte hex key in the
+operator's secret store and pass it as `MASTERMIND_QUALIFICATION_TRANSFER_KEY` to
+the sealing command and as a secret in the protected `mastermind-release-preflight`
+environment. Permit only service release tags in that environment.
 
 ```sh
 python "$REPOSITORY_ROOT/scripts/release_handoff.py" pack --candidate "$CANDIDATE_DIR" --archive qualification.tar.gz --revision "$REVISION"
-printf 'FROM scratch\nCOPY qualification.tar.gz /qualification.tar.gz\n' > Dockerfile
-package=ghcr.io/psewdon1m-exocortex/mastermind/qualification
-docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$REVISION" \
-  --label org.opencontainers.image.source=https://github.com/psewdon1m-exocortex/mastermind -t "$package:$REVISION" .
-docker push "$package:$REVISION"
+python "$REPOSITORY_ROOT/scripts/release_handoff.py" seal --archive qualification.tar.gz \
+  --sealed qualification.tar.gz.sealed --revision "$REVISION"
 ```
 
-Keep the qualification package private and grant this repository Actions read access to it through the package settings. Set `MASTERMIND_QUALIFICATION_IMAGE` to the pushed `$package@sha256:…` reference and `MASTERMIND_QUALIFICATION_SHA256` to the archive SHA-256 reported by the pack command.
+Upload only `qualification.tar.gz.sealed` to a draft release named
+`qualification-transfer-<first 12 characters of the commit SHA>`. Dispatch
+`qualification-transfer.yml` on `main` with the full revision and the
+`sealed_sha256` reported by the sealing command. Set
+`MASTERMIND_QUALIFICATION_TRANSFER_RUN` to that successful GitHub Actions run ID
+and `MASTERMIND_QUALIFICATION_SHA256` to the original archive SHA-256.
 
-Preflight verifies the package's visibility, the exact registry digest, the source SHA and the transferred archive hash. It copies the archive out of a created container without running it. The existing release preflight then verifies the original evidence and checks that the tested image group matches the public OCI references. Docker's classic and containerd image IDs are equivalent here only when the same verified registry manifest binds both to a single Linux amd64 image.
+Preflight downloads the encrypted Actions artifact with digest checking. It
+authenticates the archive against the exact source revision and verifies the
+original archive SHA-256 before extracting it. The release gate verifies the
+original evidence and matches the tested image group to the public OCI references.
+Docker's classic and containerd image IDs are equivalent here only when the same
+verified registry manifest binds both to a single Linux amd64 image. Remove the
+one-time key and the draft after successful publication.
 
 The owner connected the GitHub repository on 2026-09-16 and authorized the source and CI migration as a scoped Part 07 decision, recorded in [acceptance decisions](acceptance-decisions.md). Ordinary pushes to `main` trigger `Verify`. Release promotion requires a qualified `mastermind-v*` tag.
 

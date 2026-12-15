@@ -13,13 +13,12 @@ env:
   RELEASE_REPOSITORY: ${{ github.repository }}
 jobs:
   preflight:
-    # The private qualification package holds the original local outputs.
-    # This job reads source and packages with no access to a signing key.
+    # Only the short-lived qualification transport key is available here.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    environment: mastermind-release-preflight
     permissions:
       contents: read
-      packages: read
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -57,16 +56,26 @@ jobs:
           name: registry-${{ steps.images.outputs.attempt }}
           path: ${{ runner.temp }}/mastermind-registry
           digest-mismatch: error
-      - name: Import the digest-pinned private qualification package
-        env:
-          QUALIFICATION_IMAGE: ${{ vars.MASTERMIND_QUALIFICATION_IMAGE }}
-          QUALIFICATION_SHA256: ${{ vars.MASTERMIND_QUALIFICATION_SHA256 }}
-          GHCR_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ vars.MASTERMIND_QUALIFICATION_TRANSFER_RUN }}
+          name: sealed-qualification-${{ github.sha }}
+          path: ${{ runner.temp }}/mastermind-sealed
+          digest-mismatch: error
+      - name: Install the locked qualification transport dependency
         run: |
-          python scripts/release_handoff.py retrieve --reference "$QUALIFICATION_IMAGE" \
-            --sha256 "$QUALIFICATION_SHA256" --repository "$RELEASE_REPOSITORY" --revision "$RELEASE_REVISION" \
+          python -m pip install --only-binary=:all: -c requirements.lock cryptography
+      - name: Authenticate and import the sealed qualification
+        env:
+          QUALIFICATION_SHA256: ${{ vars.MASTERMIND_QUALIFICATION_SHA256 }}
+          MASTERMIND_QUALIFICATION_TRANSFER_KEY: ${{ secrets.MASTERMIND_QUALIFICATION_TRANSFER_KEY }}
+        run: |
+          umask 077
+          python scripts/release_handoff.py unseal --sealed "$RUNNER_TEMP/mastermind-sealed/qualification.tar.gz.sealed" \
+            --sha256 "$QUALIFICATION_SHA256" --revision "$RELEASE_REVISION" \
             --output "$RUNNER_TEMP/mastermind-candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-      - name: Validate complete existing qualification before any secret access
+      - name: Validate complete qualification before release signing
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN: ${{ steps.images.outputs.run }}

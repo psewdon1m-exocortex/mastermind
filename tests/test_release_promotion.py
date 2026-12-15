@@ -2,6 +2,7 @@ import hashlib
 import importlib
 import io
 import json
+import re
 import shutil
 import tarfile
 from pathlib import Path
@@ -458,12 +459,13 @@ def test_release_workflow_has_no_plain_tag_or_preflight_signing_permissions():
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
     assert jobs["preflight"]["runs-on"] == "ubuntu-24.04"
-    assert jobs["preflight"]["permissions"] == {"contents": "read", "packages": "read", "actions": "read"}
+    assert jobs["preflight"]["permissions"] == {"contents": "read", "actions": "read"}
+    assert jobs["preflight"]["environment"] == "mastermind-release-preflight"
     assert any("scripts/release_images.py resolve" in step.get("run", "") for step in jobs["preflight"]["steps"])
-    assert any("scripts/release_handoff.py retrieve" in step.get("run", "") for step in jobs["preflight"]["steps"])
+    assert any("scripts/release_handoff.py unseal" in step.get("run", "") for step in jobs["preflight"]["steps"])
     assert jobs["sign"]["needs"] == "preflight" and jobs["sign"]["environment"] == "mastermind-release-signing"
     assert jobs["publish"]["needs"] == "sign" and jobs["publish"]["environment"] == "mastermind-release-publication"
-    assert "secrets." not in json.dumps(jobs["preflight"])
+    assert re.findall(r"secrets\.([A-Z_]+)", json.dumps(jobs["preflight"])) == ["MASTERMIND_QUALIFICATION_TRANSFER_KEY"]
     assert "secrets." not in json.dumps(jobs["publish"])
     assert jobs["sign"]["permissions"]["contents"] == "read"
     assert jobs["publish"]["permissions"]["contents"] == "write"

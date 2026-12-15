@@ -1,0 +1,49 @@
+name: Stage sealed Mastermind qualification
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full qualified Mastermind source revision
+        required: true
+        type: string
+      sealed_sha256:
+        description: SHA-256 of the encrypted qualification file
+        required: true
+        type: string
+permissions: {}
+jobs:
+  transfer:
+    if: github.repository == 'psewdon1m-exocortex/mastermind' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Verify and fetch the sealed qualification draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+          SEALED_SHA256: ${{ inputs.sealed_sha256 }}
+        run: |
+          umask 077
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ && "$SEALED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$REVISION" == "$GITHUB_SHA" ]]
+          main=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main)
+          [[ "${main%%$'\t'*}" == "$REVISION" ]]
+          tag="qualification-transfer-${REVISION:0:12}"
+          name=qualification.tar.gz.sealed
+          directory="$RUNNER_TEMP/mastermind-sealed"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
+            jq -e --arg name "$name" '.isDraft and (.assets | length == 1 and .[0].name == $name)' >/dev/null
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$directory"
+          size=$(stat -c %s "$directory/$name")
+          [[ "$size" -gt 28 && "$size" -le 1073741852 ]]
+          printf '%s  %s\n' "$SEALED_SHA256" "$directory/$name" | sha256sum -c -
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: sealed-qualification-${{ inputs.revision }}
+          path: ${{ runner.temp }}/mastermind-sealed/qualification.tar.gz.sealed
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
