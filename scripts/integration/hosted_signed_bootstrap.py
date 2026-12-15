@@ -21,6 +21,8 @@ VOLUMES = (
 FIXTURE_ORIGIN = "/opt/mastermind-qualification-transport"
 HOST_ROOT = "/opt/exocortex/mastermind"
 RELEASE_TRANSPORT = "/opt/qualification/release-assets"
+WYVERN_REPOSITORY = "psewdon1m-exocortex/wyvern"
+WYVERN_PUBLICATION = "published-wyvern.json"
 
 
 def run(*args, timeout=180):
@@ -81,6 +83,27 @@ def download(repo, tag, directory, *names):
         raise ValueError("Published release asset inventory differs for " + tag)
 
 
+def stage_wyvern_publication(wyvern, tag, output):
+    if re.fullmatch(r"wyvern-v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", tag) is None:
+        raise ValueError("Wyvern publication requires an exact numeric tag")
+    route = f"repos/{WYVERN_REPOSITORY}/releases/tags/{tag}"
+    names = {"wyvern-release.json", "wyvern-release.json.sig.json", "wyvern-install.tar.gz"}
+    projection = ('{id,tag_name,draft,prerelease,assets:[.assets[]|'
+                  'select(.name=="wyvern-release.json" or .name=="wyvern-release.json.sig.json" or '
+                  '.name=="wyvern-install.tar.gz")|{name,browser_download_url}]}')
+    released = json.loads(run("gh", "api", route, "--jq", projection))
+    base = f"https://github.com/{WYVERN_REPOSITORY}/releases/download/{tag}"
+    expected = {name: f"{base}/{name}" for name in names}
+    assets = released["assets"]
+    manifest = json.loads((wyvern / "wyvern-release.json").read_bytes())
+    if (released["tag_name"] != tag or released["draft"] is not False or released["prerelease"] is not False
+            or type(released["id"]) is not int or released["id"] <= 0 or len(assets) != len(expected)
+            or {asset["name"]: asset["browser_download_url"] for asset in assets} != expected
+            or manifest.get("installer", {}).get("url") != expected["wyvern-install.tar.gz"]):
+        raise ValueError("The signed Wyvern manifest and published stable tag differ")
+    (output / WYVERN_PUBLICATION).write_text(json.dumps(released, indent=2) + "\n", encoding="utf-8")
+
+
 def stage_inputs(root, stage):
     sys.path.insert(0, str(root / "scripts"))
     from build_release import unpack_servitor_installer
@@ -103,10 +126,11 @@ def stage_inputs(root, stage):
     if digest(helpers / "servitor-backup" / backup) != pin(root, "servitor-backup.sha256"):
         raise ValueError("Published Servitor Backup archive differs from its pin")
     wyvern = stage / "wyvern"
-    download("psewdon1m-exocortex/wyvern", "wyvern-v" + pin(root, "wyvern.version"), wyvern,
-             "wyvern-release.json", "wyvern-release.json.sig.json")
+    wyvern_tag = "wyvern-v" + pin(root, "wyvern.version")
+    download(WYVERN_REPOSITORY, wyvern_tag, wyvern, "wyvern-release.json", "wyvern-release.json.sig.json")
     if digest(wyvern / "wyvern-release.json") != pin(root, "wyvern.sha256"):
         raise ValueError("Published Wyvern manifest differs from its pin")
+    stage_wyvern_publication(wyvern, wyvern_tag, stage)
     subprocess.run(["bash", "scripts/fetch-host-helpers.sh", "gryphon"], cwd=root,
                    env={**os.environ, "UPDATER_BUNDLE_DIR": str(expanded), "HOST_HELPER_BUNDLE_DIR": str(helpers)},
                    timeout=300, check=True)
@@ -137,6 +161,8 @@ def create_sandbox(compose):
 
 
 def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output):
+    from hosted_update_discovery import API_LOCATION, PEER, await_catalog
+
     fixture = root / ".local" / "host-fixture"
     fixture.mkdir(mode=0o700, parents=True)
     key = fixture / "mastermind-signing.key"
@@ -157,21 +183,38 @@ def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output
     release_path = f"{RELEASE_TRANSPORT}/psewdon1m-exocortex/mastermind/releases/download/mastermind-v{version}"
     cert, tls_key = stage / "transport.crt", stage / "transport.key"
     run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-keyout", str(tls_key),
-        "-out", str(cert), "-subj", "/CN=github.com", "-addext", "subjectAltName=DNS:github.com",
+        "-out", str(cert), "-subj", "/CN=github.com", "-addext", f"subjectAltName=DNS:github.com,DNS:{PEER}",
         "-addext", "basicConstraints=critical,CA:TRUE")
     tls_key.chmod(0o600)
     run("docker", "exec", HOST, "mkdir", "-m", "0700", FIXTURE_ORIGIN)
     run("docker", "cp", str(cert), f"{HOST}:{FIXTURE_ORIGIN}/transport.crt")
     run("docker", "cp", str(tls_key), f"{HOST}:{FIXTURE_ORIGIN}/transport.key")
+    publication = stage / WYVERN_PUBLICATION
+    wyvern_release = json.loads(publication.read_bytes())
+    wyvern_route = f"/repos/{WYVERN_REPOSITORY}/releases/tags/{wyvern_release['tag_name']}"
+    discovery_root = RELEASE_TRANSPORT + "/mastermind-api"
+    run("docker", "exec", HOST, "install", "-d", "-m", "0755", discovery_root)
+    run("docker", "cp", str(publication), f"{HOST}:{discovery_root}/{WYVERN_PUBLICATION}")
     gateway = stage / "qualification-release.conf"
+    tls = f"ssl_certificate {FIXTURE_ORIGIN}/transport.crt; ssl_certificate_key {FIXTURE_ORIGIN}/transport.key;\n"
     gateway.write_text(
         "server { listen 443 ssl; server_name github.com; access_log off;\n"
-        f"ssl_certificate {FIXTURE_ORIGIN}/transport.crt; ssl_certificate_key {FIXTURE_ORIGIN}/transport.key;\n"
-        "root /opt/qualification/release-assets; location / { try_files $uri =404; } }\n", encoding="utf-8")
+        + tls + f"root {RELEASE_TRANSPORT}; location / {{ try_files $uri =404; }} }}\n"
+        + f"server {{ listen 443 ssl; server_name {PEER}; access_log off; default_type application/json;\n"
+        + tls
+        + f"location = {wyvern_route} {{ alias {discovery_root}/{WYVERN_PUBLICATION}; }}\n"
+        + f"location = {API_LOCATION} {{ alias {discovery_root}/index.json; }}\n"
+        + f"location ~ ^{API_LOCATION}/tags/(mastermind-v[0-9]+\\.[0-9]+\\.[0-9]+)$"
+        + f" {{ alias {discovery_root}/$1.json; }}\n"
+        + "location / { return 404; } }\n", encoding="utf-8",
+    )
     run("docker", "cp", str(gateway), f"{HOST}:/etc/nginx/conf.d/qualification-release.conf")
     run("docker", "cp", str(cert), f"{HOST}:/usr/local/share/ca-certificates/mastermind-qualification-release.crt")
-    run("docker", "exec", HOST, "sh", "-ec", 'printf "\\n127.0.0.1 github.com\\n" >> /etc/hosts; '
+    run("docker", "exec", HOST, "sh", "-ec", 'printf "\\n127.0.0.1 github.com api.github.com\\n" >> /etc/hosts; '
         "update-ca-certificates; nginx -t; systemctl reload-or-restart nginx")
+    if await_catalog(wyvern_route) != wyvern_release:
+        raise ValueError("The disposable host sees a different published Wyvern release")
+    (output / WYVERN_PUBLICATION).write_bytes(publication.read_bytes())
     hosted_bootstrap = run("docker", "exec", HOST, "sh", release_path + "/bootstrap.sh", timeout=180)
     (output / "bootstrap.log").write_text(hosted_bootstrap, encoding="utf-8")
     installation = json.loads(run("docker", "exec", HOST, "cat", HOST_ROOT + "/installation.json"))
