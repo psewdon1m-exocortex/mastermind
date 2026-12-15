@@ -160,7 +160,7 @@ def create_sandbox(compose):
     raise ValueError("The nested Docker engine did not become ready")
 
 
-def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output):
+def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output, *, exact=None):
     from hosted_update_discovery import API_LOCATION, PEER, await_catalog
 
     fixture = root / ".local" / "host-fixture"
@@ -170,10 +170,16 @@ def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output
     key.chmod(0o600)
     run("openssl", "pkey", "-in", str(key), "-pubout", "-out", str(fixture / "mastermind.pem"))
     run("docker", "exec", HOST, "install", "-d", "-m", "0755", RELEASE_TRANSPORT)
-    print(run(sys.executable, "scripts/integration/build_host_candidate.py", version,
-              "--servitor-installer", str(installer), "--host-helper-bundles", str(helpers),
-              "--wyvern-bundle", str(wyvern), "--component-inputs", ".local/verify-components",
-              "--verified-ci", f"artifacts/ci/{revision}/result.json", timeout=1200), end="", flush=True)
+    if exact is None:
+        print(run(sys.executable, "scripts/integration/build_host_candidate.py", version,
+                  "--servitor-installer", str(installer), "--host-helper-bundles", str(helpers),
+                  "--wyvern-bundle", str(wyvern), "--component-inputs", ".local/verify-components",
+                  "--verified-ci", f"artifacts/ci/{revision}/result.json", timeout=1200), end="", flush=True)
+    else:
+        registry, expected = exact
+        from hosted_exact_bundle import stage_exact
+
+        stage_exact(root, registry, expected, revision, version, installer, helpers, wyvern, fixture, stage, output)
     local = fixture / ("release-" + version) / "mastermind-release.json"
     manifest = json.loads(local.read_bytes())
     staged = {"schema": "mastermind.hosted-signed-fixture.v1", "revision": revision, "state": "STAGED",
@@ -389,6 +395,8 @@ def main():
     parser.add_argument("--spool-transport", action="store_true", help="Exercise scoped signed Servitor backup spool transport")
     parser.add_argument("--large-handoff", action="store_true", help="Qualify a 350 MiB saved-copy round trip using the explicit large profile")
     parser.add_argument("--scheduled-pipelines", action="store_true", help="Verify scheduled archive and mirror receipts and scoped Saturn reading")
+    parser.add_argument("--registry-receipt", type=Path)
+    parser.add_argument("--manifest-sha256")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("The hosted bootstrap probe requires a disposable GitHub-hosted runner")
@@ -398,6 +406,9 @@ def main():
         parser.error("Spool transport needs a registered signed host")
     if (args.lifecycle or args.fault_recovery or args.large_handoff or args.scheduled_pipelines) and not (args.install and args.profiles):
         parser.error("Signed lifecycle exercises need installed host ingress and profiles")
+    if bool(args.registry_receipt) != bool(args.manifest_sha256) or (
+            args.registry_receipt and (args.producers_only or not re.fullmatch(r"[a-f0-9]{64}", args.manifest_sha256))):
+        parser.error("Exact image qualification requires a registry receipt and canonical manifest SHA-256")
     root = Path.cwd()
     if run("git", "rev-parse", "HEAD").strip() != args.revision:
         parser.error("The test source differs from the requested revision")
@@ -444,7 +455,8 @@ def main():
     (args.output / "host-spool-tmpfs.json").write_text(json.dumps({
         "filesystem": filesystem, "free_bytes": free_bytes,
     }) + "\n", encoding="utf-8")
-    result = bootstrap(root, args.revision, version, installer, helpers, wyvern, args.stage, args.output)
+    exact = (args.registry_receipt, args.manifest_sha256) if args.registry_receipt else None
+    result = bootstrap(root, args.revision, version, installer, helpers, wyvern, args.stage, args.output, exact=exact)
     (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result), flush=True)
     if manifests:

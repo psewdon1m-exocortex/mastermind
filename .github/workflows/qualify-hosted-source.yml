@@ -1,68 +1,29 @@
-name: Qualify unpublished Mastermind source
+name: Qualify the exact Mastermind release group on a disposable host
 on:
   workflow_dispatch:
     inputs:
       revision:
-        description: Full Mastermind candidate revision
+        description: Exact commit already qualified and pushed by the candidate tag workflow
         required: true
-      base_revision:
-        description: Published ancestor of the candidate
+        type: string
+      manifest_sha256:
+        description: SHA-256 of the assembled unsigned release manifest
         required: true
-      bundle_sha256:
-        description: SHA-256 of the qualification source bundle
-        required: true
-      signed_bootstrap:
-        description: Exercise the signed Mastermind bootstrap on a clean systemd host
-        type: boolean
-        default: false
-      signed_install:
-        description: Run the signed bootstrap and install with published Kernel, Volt and Chronos
-        type: boolean
-        default: false
-      signed_profiles:
-        description: Run signed installation, real browser ingress, and the three Saturn Backup profiles
-        type: boolean
-        default: false
-      producer_probe:
-        description: Diagnose only the isolated Kernel, Volt and Chronos fixture
-        type: boolean
-        default: false
-      native_regression:
-        description: Exercise the bounded native Runtime and 350 MiB export with the tested images
-        type: boolean
-        default: false
-      host_lifecycle:
-        description: Add signed reinstall, group update and return to the signed host profiles
-        type: boolean
-        default: false
-      fault_recovery:
-        description: Recover from an interrupted signed update using the original operator copy
-        type: boolean
-        default: false
-      spool_transport:
-        description: Verify bounded transport on the signed Servitor tmpfs
-        type: boolean
-        default: false
-      large_handoff:
-        description: Verify a saved-copy group update and return with a 350 MiB attachment
-        type: boolean
-        default: false
-      scheduled_pipelines:
-        description: Verify scheduled signed archives, mirrors and scoped Saturn Range reads
-        type: boolean
-        default: false
+        type: string
 permissions:
   contents: read
+  actions: read
   attestations: read
 concurrency:
-  group: mastermind-hosted-qualification-${{ inputs.producer_probe && 'producer' || 'source' }}
+  group: mastermind-exact-signed-host-${{ inputs.revision }}
   cancel-in-progress: false
 jobs:
-  qualify:
-    if: github.ref == 'refs/heads/main'
-    environment: mastermind-qualification-source
+  signed-host:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
+    env:
+      SOURCE_REVISION: ${{ inputs.revision }}
+      EXPECTED_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -74,149 +35,70 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '24.14.0'
-      - name: Select the exact unpublished source
-        env:
-          MASTERMIND_QUALIFICATION_BUNDLE: ${{ secrets.MASTERMIND_QUALIFICATION_BUNDLE }}
-          SOURCE_REVISION: ${{ inputs.revision }}
-          SOURCE_BASE: ${{ inputs.base_revision }}
-          SOURCE_BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
+      - name: Separate the trusted probe code from the exact release checkout
         run: |
-          python scripts/checkout_qualification_bundle.py --revision "$SOURCE_REVISION" \
-            --base "$SOURCE_BASE" --sha256 "$SOURCE_BUNDLE_SHA256" \
-            --worktree "$GITHUB_WORKSPACE" --scratch "$RUNNER_TEMP" --output artifacts/hosted-source/result.json
-      - name: Install the pinned build dependencies
-        if: inputs.producer_probe != true
+          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ && "$EXPECTED_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          git merge-base --is-ancestor "$SOURCE_REVISION" origin/main
+          mkdir "$RUNNER_TEMP/hosted-exact"
+          cp scripts/integration/*.py "$RUNNER_TEMP/hosted-exact/"
+          git checkout --detach "$SOURCE_REVISION"
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+      - name: Resolve the successful candidate tag workflow
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(PYTHONPATH=scripts python -c 'from validate_repository import ROOT,versions; print(versions(ROOT))')"
+          python scripts/release_images.py resolve --revision "$SOURCE_REVISION" \
+            --tag "mastermind-v$version" --repository "$GITHUB_REPOSITORY"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          name: registry-${{ steps.build.outputs.attempt }}
+          path: .local/hosted-registry
+      - name: Resolve the tested artifacts from the registry receipt
+        id: evidence
+        run: |
+          python - <<'PY'
+          import json, os
+          with open('.local/hosted-registry/registry.json') as artifact:
+              value = json.load(artifact)['evidence_artifact_id']
+          if type(value) is not int or value <= 0:
+              raise ValueError('A verification artifact ID is required')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'id={value}\n')
+          PY
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          artifact-ids: ${{ steps.evidence.outputs.id }}
+          path: .local/hosted-image-evidence
+      - name: Install pinned host test dependencies and verify release inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python -m pip install -r requirements.lock
           npm ci --ignore-scripts
-      - name: Install the pinned producer probe dependencies
-        if: inputs.producer_probe
-        run: python -m pip install -r requirements.lock
-      - name: Stage the exact published components
-        if: inputs.producer_probe != true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python scripts/component_inputs.py prepare --output .local/verify-components
-          python -m pip install --no-deps .local/verify-components/releases/weaver/*.whl
-      - name: Verify exact candidate source, image code and sandbox
-        if: inputs.producer_probe != true
-        run: |
-          docker pull ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-          python scripts/ci.py --images --secrets --component-inputs .local/verify-components
-      - name: Verify Vault and Shared in Chromium
-        if: inputs.producer_probe != true
-        run: |
           npx --no-install playwright install --with-deps chromium
-          mkdir -p bridge/dist
-          cp -r .local/verify-components/bridge/bundle/. bridge/dist/
-          python scripts/qualify_vault_archive.py
-          python scripts/qualify_public_shared.py
-      - name: Scan the three images that just passed CI
-        id: scan
-        if: inputs.producer_probe != true
-        env:
-          SOURCE_REVISION: ${{ inputs.revision }}
-        run: |
-          python scripts/prepare_security_tools.py
-          docker build --tag mastermind-security-tools:qualification .local/security-tools
-          python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          revision = os.environ["SOURCE_REVISION"]
-          report = json.loads((Path("artifacts/ci") / revision / "result.json").read_bytes())
-          if report["status"] != "PASS" or report["revision"] != revision:
-              raise SystemExit("Exact-revision image verification is required")
-          Path(".local/verify-image-ids.json").write_text(json.dumps(report["images"]), encoding="utf-8")
-          PY
-          python scripts/supply_chain.py --images .local/verify-image-ids.json
-      - name: Probe nested Docker in an isolated systemd host
-        if: inputs.signed_bootstrap != true && inputs.signed_install != true && inputs.signed_profiles != true && inputs.host_lifecycle != true && inputs.fault_recovery != true && inputs.spool_transport != true && inputs.large_handoff != true && inputs.scheduled_pipelines != true && inputs.producer_probe != true
-        run: |
-          mkdir -p artifacts/hosted-host
-          name="mastermind-host-probe-$GITHUB_RUN_ID"
-          git show "$GITHUB_SHA:scripts/integration/Host.Dockerfile" \
-            | docker build -t "$name" - \
-            > artifacts/hosted-host/build.log 2>&1
-          docker volume create "$name"
-          trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$name" >/dev/null 2>&1 || true' EXIT
-          docker run --detach --name "$name" --privileged --cgroupns private --network none \
-            --hostname mastermind-qualification-host --tmpfs /run:rw,nosuid,nodev,size=128m \
-            --tmpfs /tmp:rw,nosuid,nodev,size=256m --volume "$name:/var/lib/docker" "$name"
-          for attempt in {1..30}; do
-            if docker exec "$name" systemctl is-active docker \
-                && docker exec "$name" docker info --format '{{.ServerVersion}} {{.Driver}}' > artifacts/hosted-host/engine.log; then
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs "$name" > artifacts/hosted-host/boot.log 2>&1 || true
-          docker exec "$name" journalctl --no-pager -u docker > artifacts/hosted-host/docker.log 2>&1 || true
-          exit 1
-      - name: Verify signed Mastermind setup or diagnose the producer fixture
-        if: inputs.signed_bootstrap || inputs.signed_install || inputs.signed_profiles || inputs.host_lifecycle || inputs.fault_recovery || inputs.spool_transport || inputs.large_handoff || inputs.scheduled_pipelines || inputs.producer_probe
+          python scripts/component_inputs.py prepare --output .local/verify-components
+          cp scripts/probe_host_native.cjs .local/hosted-probe-native.cjs
+          cp scripts/probe_host_enrollment.cjs .local/hosted-probe-enrollment.cjs
+      - name: Exercise the exact release manifest on a fresh signed Servitor host
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_REVISION: ${{ inputs.revision }}
-          SIGNED_INSTALL: ${{ inputs.signed_install }}
-          SIGNED_PROFILES: ${{ inputs.signed_profiles }}
-          HOST_LIFECYCLE: ${{ inputs.host_lifecycle }}
-          FAULT_RECOVERY: ${{ inputs.fault_recovery }}
-          SPOOL_TRANSPORT: ${{ inputs.spool_transport }}
-          LARGE_HANDOFF: ${{ inputs.large_handoff }}
-          SCHEDULED_PIPELINES: ${{ inputs.scheduled_pipelines }}
-          PRODUCER_PROBE: ${{ inputs.producer_probe }}
+          HOSTED_BUILD_RUN: ${{ steps.build.outputs.run }}
+          HOSTED_BUILD_ATTEMPT: ${{ steps.build.outputs.attempt }}
         run: |
-          for script in hosted_signed_bootstrap hosted_install_producers hosted_saturn_release hosted_saturn_fixture \
-              hosted_installed_edge hosted_install_repair hosted_update_discovery hosted_update_fixture hosted_fault_recovery hosted_large_handoff probe_host_spool probe_scheduled_backup; do
-            git show "$GITHUB_SHA:scripts/integration/$script.py" > "$RUNNER_TEMP/$script.py"
-          done
-          git show "$GITHUB_SHA:scripts/probe_host_native.cjs" > .local/hosted-probe-native.cjs
-          git show "$GITHUB_SHA:scripts/probe_host_enrollment.cjs" > .local/hosted-probe-enrollment.cjs
-          options=()
-          if [[ "$PRODUCER_PROBE" == true ]]; then
-            options+=(--producers-only)
-          elif [[ "$SIGNED_INSTALL" == true || "$SIGNED_PROFILES" == true || "$HOST_LIFECYCLE" == true || "$FAULT_RECOVERY" == true || "$SPOOL_TRANSPORT" == true || "$LARGE_HANDOFF" == true || "$SCHEDULED_PIPELINES" == true ]]; then
-            options+=(--install)
-          fi
-          if [[ "$SIGNED_PROFILES" == true || "$HOST_LIFECYCLE" == true || "$FAULT_RECOVERY" == true || "$LARGE_HANDOFF" == true || "$SCHEDULED_PIPELINES" == true ]]; then options+=(--profiles); fi
-          if [[ "$HOST_LIFECYCLE" == true ]]; then options+=(--lifecycle); fi
-          if [[ "$FAULT_RECOVERY" == true ]]; then options+=(--fault-recovery); fi
-          if [[ "$SPOOL_TRANSPORT" == true ]]; then options+=(--spool-transport); fi
-          if [[ "$LARGE_HANDOFF" == true ]]; then options+=(--large-handoff); fi
-          if [[ "$SCHEDULED_PIPELINES" == true ]]; then options+=(--scheduled-pipelines); fi
-          python "$RUNNER_TEMP/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
-            --stage "$RUNNER_TEMP/mastermind-signed-bootstrap" --output artifacts/hosted-bootstrap "${options[@]}"
-      - name: Run the bounded native regression on the tested images
-        if: ${{ !cancelled() && inputs.native_regression && steps.scan.outcome == 'success' }}
-        env:
-          SOURCE_REVISION: ${{ inputs.revision }}
-        run: |
-          name="mastermind-qualification-host"
-          if sandbox="$(docker container inspect --format '{{.Config.Hostname}} {{index .Config.Labels "com.docker.compose.project"}}' "$name" 2>/dev/null)"; then
-            test "$sandbox" = "$name mastermind-host-qualification"
-            docker container stop --time 12 "$name"
-          fi
-          for script in hosted_signed_bootstrap hosted_native_regression; do
-            git show "$GITHUB_SHA:scripts/integration/$script.py" > "$RUNNER_TEMP/$script.py"
-          done
-          git show "$GITHUB_SHA:scripts/native_runtime_regression.cjs" > .local/hosted-native-regression.cjs
-          python "$RUNNER_TEMP/hosted_native_regression.py" "$SOURCE_REVISION"
-      - name: Retain candidate verification evidence
+          python "$RUNNER_TEMP/hosted-exact/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
+            --registry-receipt .local/hosted-registry/registry.json --manifest-sha256 "$EXPECTED_MANIFEST_SHA256" \
+            --stage "$RUNNER_TEMP/exact-signed-host" --output artifacts/hosted-bootstrap \
+            --install --profiles --lifecycle --fault-recovery --large-handoff --scheduled-pipelines --spool-transport
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: qualification-${{ inputs.revision }}
-          path: |
-            artifacts/hosted-source/
-            artifacts/ci/
-            artifacts/vault-archive/
-            artifacts/public-shared/
-            artifacts/supply-chain/
-            artifacts/hosted-host/
-            artifacts/hosted-bootstrap/
-            artifacts/native-runtime-hosted/
-          if-no-files-found: error
+          name: exact-host-${{ inputs.revision }}-${{ github.run_attempt }}
+          path: artifacts/hosted-bootstrap/
+          if-no-files-found: warn
           retention-days: 90
