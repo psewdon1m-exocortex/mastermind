@@ -39,6 +39,10 @@ on:
         description: Recover from an interrupted signed update using the original operator copy
         type: boolean
         default: false
+      spool_transport:
+        description: Verify bounded transport on the signed Servitor tmpfs
+        type: boolean
+        default: false
 permissions:
   contents: read
   attestations: read
@@ -121,7 +125,7 @@ jobs:
           PY
           python scripts/supply_chain.py --images .local/verify-image-ids.json
       - name: Probe nested Docker in an isolated systemd host
-        if: inputs.signed_bootstrap != true && inputs.signed_install != true && inputs.signed_profiles != true && inputs.host_lifecycle != true && inputs.fault_recovery != true && inputs.producer_probe != true
+        if: inputs.signed_bootstrap != true && inputs.signed_install != true && inputs.signed_profiles != true && inputs.host_lifecycle != true && inputs.fault_recovery != true && inputs.spool_transport != true && inputs.producer_probe != true
         run: |
           mkdir -p artifacts/hosted-host
           name="mastermind-host-probe-$GITHUB_RUN_ID"
@@ -144,7 +148,7 @@ jobs:
           docker exec "$name" journalctl --no-pager -u docker > artifacts/hosted-host/docker.log 2>&1 || true
           exit 1
       - name: Verify signed Mastermind setup or diagnose the producer fixture
-        if: inputs.signed_bootstrap || inputs.signed_install || inputs.signed_profiles || inputs.host_lifecycle || inputs.fault_recovery || inputs.producer_probe
+        if: inputs.signed_bootstrap || inputs.signed_install || inputs.signed_profiles || inputs.host_lifecycle || inputs.fault_recovery || inputs.spool_transport || inputs.producer_probe
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_REVISION: ${{ inputs.revision }}
@@ -152,21 +156,24 @@ jobs:
           SIGNED_PROFILES: ${{ inputs.signed_profiles }}
           HOST_LIFECYCLE: ${{ inputs.host_lifecycle }}
           FAULT_RECOVERY: ${{ inputs.fault_recovery }}
+          SPOOL_TRANSPORT: ${{ inputs.spool_transport }}
           PRODUCER_PROBE: ${{ inputs.producer_probe }}
         run: |
           for script in hosted_signed_bootstrap hosted_install_producers hosted_saturn_release hosted_saturn_fixture \
-              hosted_installed_edge hosted_install_repair hosted_update_discovery hosted_update_fixture hosted_fault_recovery; do
+              hosted_installed_edge hosted_install_repair hosted_update_discovery hosted_update_fixture hosted_fault_recovery probe_host_spool; do
             git show "$GITHUB_SHA:scripts/integration/$script.py" > "$RUNNER_TEMP/$script.py"
           done
+          git show "$GITHUB_SHA:scripts/probe_host_native.cjs" > .local/hosted-probe-native.cjs
           options=()
           if [[ "$PRODUCER_PROBE" == true ]]; then
             options+=(--producers-only)
-          elif [[ "$SIGNED_INSTALL" == true || "$SIGNED_PROFILES" == true || "$HOST_LIFECYCLE" == true || "$FAULT_RECOVERY" == true ]]; then
+          elif [[ "$SIGNED_INSTALL" == true || "$SIGNED_PROFILES" == true || "$HOST_LIFECYCLE" == true || "$FAULT_RECOVERY" == true || "$SPOOL_TRANSPORT" == true ]]; then
             options+=(--install)
           fi
           if [[ "$SIGNED_PROFILES" == true || "$HOST_LIFECYCLE" == true || "$FAULT_RECOVERY" == true ]]; then options+=(--profiles); fi
           if [[ "$HOST_LIFECYCLE" == true ]]; then options+=(--lifecycle); fi
           if [[ "$FAULT_RECOVERY" == true ]]; then options+=(--fault-recovery); fi
+          if [[ "$SPOOL_TRANSPORT" == true ]]; then options+=(--spool-transport); fi
           python "$RUNNER_TEMP/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
             --stage "$RUNNER_TEMP/mastermind-signed-bootstrap" --output artifacts/hosted-bootstrap "${options[@]}"
       - name: Run the bounded native regression on the tested images

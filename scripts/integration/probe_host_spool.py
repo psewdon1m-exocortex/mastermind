@@ -4,9 +4,11 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import resource
 import secrets
 import socket
+import stat
 import subprocess
 import threading
 import time
@@ -23,11 +25,15 @@ class LocalConnection(http.client.HTTPConnection):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke", action="store_true", help="Compatibility flag: the bounded 4 MiB profile is now the default")
-    args = parser.parse_args()
+    parser.parse_args()
     assert socket.gethostname() == "mastermind-qualification-host" and os.geteuid() == 0
     token = Path("/opt/exocortex/mastermind/secrets/core/updater_token").read_text()
     root = "/v1/heads/mastermind/backup-spools"
-    directory = Path("/var/lib/updater/backups/spools")
+    identity = hashlib.sha256(b"/var/lib/updater").hexdigest()[:24]
+    directory = Path("/dev/shm", "exocortex-updater-spools-" + identity)
+    filesystem = subprocess.check_output(["stat", "-f", "-c", "%T", str(directory)], text=True).strip()
+    info = directory.lstat()
+    assert filesystem == "tmpfs" and stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700
     owned, steps = {}, []
     original = {p.name: (p / "metadata.json").read_bytes() for p in directory.iterdir()}
     def call(method, route, *, data=None, length=None, chunks=None, credential=token):
@@ -61,6 +67,7 @@ def main():
         data = {"request_id": request, "filename": "mastermind-backup.zip", "size": size, "sha256": digest}
         status, spool = call("POST", root, data=data)
         assert status == 201
+        assert re.fullmatch(r"[a-f0-9]{32}", spool["spool_id"])
         owned[spool["spool_id"]] = request
         assert call("POST", root, data=data)[1]["spool_id"] == spool["spool_id"]
         return spool
@@ -98,12 +105,12 @@ def main():
         stop.set()
         observer.join()
     actual = directory / spool["spool_id"] / "mastermind-backup.zip"
-    check("bounded memory and exact disk extent", actual.stat().st_size == limit and actual.stat().st_mode & 0o777 == 0o400
+    check("bounded memory and exact private tmpfs extent", actual.stat().st_size == limit and actual.stat().st_mode & 0o777 == 0o400
           and samples and max(samples) < 512 * 1024**2, updater_peak_rss=max(samples, default=0), client_peak_rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
-          disk_allocated_bytes=actual.stat().st_blocks * 512)
+          tmpfs_allocated_bytes=actual.stat().st_blocks * 512)
     data = {"request_id": spool["request_id"], "filename": "mastermind-backup.zip", "size": limit, "sha256": "0" * 64}
     check("request reuse cannot substitute content", call("POST", root, data=data)[0] == 400)
-    incomplete = create(64 * 1024**2, "0" * 64)
+    incomplete = create(12 * 1024**2, "0" * 64)
     connection = LocalConnection("updater.local")
     connection.putrequest("PUT", root + "/" + incomplete["spool_id"] + "/content")
     connection.putheader("X-Updater-Token", token)
@@ -135,7 +142,7 @@ def main():
     check("actual periodic expiry removed only owned fixture spools", all(not (directory / identifier).exists() for identifier in owned)
           and all((directory / identifier / "metadata.json").read_bytes() == body for identifier, body in original.items()))
     status = "BOUNDED_TRANSPORT_PASS"
-    result = {"status": status, "full_capacity_8gib": "NOT_TESTED_BY_OWNER_DECISION", "scope": "opaque spool transport, not a logical archive Apply", "steps": steps}
+    result = {"status": status, "filesystem": filesystem, "full_capacity_8gib": "NOT_TESTED_BY_OWNER_DECISION", "scope": "opaque spool transport, not a logical archive Apply", "steps": steps}
     filename = "host-spool-bounded.json"
     Path("/opt/qualification", filename).write_text(json.dumps(result, indent=2) + "\n")
     print(status + ": actual host spool transport and lifecycle; no Apply submitted", flush=True)

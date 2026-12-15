@@ -12,6 +12,7 @@ from pathlib import Path
 HOST = "mastermind-qualification-host"
 PROJECT = "mastermind-host-qualification"
 NETWORK = "mastermind-integration_edge"
+SPOOL_TMPFS_BYTES = 768 * 1024**2
 VOLUMES = (
     "mastermind-qualification-host-data", "mastermind-qualification-host-docker",
     "mastermind-qualification-registry-data",
@@ -254,11 +255,14 @@ def main():
     parser.add_argument("--profiles", action="store_true", help="Exercise canonical ingress, native trust and the three Backup profiles")
     parser.add_argument("--lifecycle", action="store_true", help="Exercise signed reinstall, group update and manual return")
     parser.add_argument("--fault-recovery", action="store_true", help="Restore the original operator copy after interrupting an owned update")
+    parser.add_argument("--spool-transport", action="store_true", help="Exercise scoped signed Servitor backup spool transport")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("The hosted bootstrap probe requires a disposable GitHub-hosted runner")
     if args.profiles and not (args.install or args.producers_only):
         parser.error("Select either signed installation or isolated producer diagnostics")
+    if args.spool_transport and not args.install:
+        parser.error("Spool transport needs a registered signed host")
     if (args.lifecycle or args.fault_recovery) and not (args.install and args.profiles):
         parser.error("Signed update exercises need installed host ingress and profiles")
     root = Path.cwd()
@@ -296,8 +300,17 @@ def main():
         (args.output / "producers.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(receipt), flush=True)
         return
-    compose = ("docker", "compose", "-f", "scripts/integration/host.compose.yml")
+    override = args.stage / "host-spool-tmpfs.compose.yml"
+    override.write_text(f"services:\n  host:\n    shm_size: {SPOOL_TMPFS_BYTES}\n", encoding="utf-8")
+    compose = ("docker", "compose", "-f", "scripts/integration/host.compose.yml", "-f", str(override))
     create_sandbox(compose)
+    filesystem, blocks, block_size = run("docker", "exec", HOST, "stat", "-f", "-c", "%T %a %S", "/dev/shm").split()
+    free_bytes = int(blocks) * int(block_size)
+    if filesystem != "tmpfs" or free_bytes < SPOOL_TMPFS_BYTES - 8 * 1024**2:
+        raise ValueError("The disposable host's verified spool tmpfs is too small")
+    (args.output / "host-spool-tmpfs.json").write_text(json.dumps({
+        "filesystem": filesystem, "free_bytes": free_bytes,
+    }) + "\n", encoding="utf-8")
     result = bootstrap(root, args.revision, version, installer, helpers, wyvern, args.stage, args.output)
     (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result), flush=True)
@@ -305,6 +318,19 @@ def main():
         installed, saturn = install(args.stage, manifests, result, saturn_release)
         (args.output / "install.json").write_text(json.dumps(installed, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(installed), flush=True)
+        if args.spool_transport:
+            script = Path(__file__).with_name("probe_host_spool.py")
+            probe = FIXTURE_ORIGIN + "/probe_host_spool.py"
+            run("docker", "cp", str(script), f"{HOST}:{probe}")
+            (args.output / "spool-transport.log").write_text(
+                run("docker", "exec", HOST, "python3", probe, timeout=240), encoding="utf-8")
+            raw = run("docker", "exec", HOST, "cat", "/opt/qualification/host-spool-bounded.json")
+            spool = json.loads(raw)
+            if spool["status"] != "BOUNDED_TRANSPORT_PASS" or spool["filesystem"] != "tmpfs":
+                raise ValueError("Actual Servitor spool transport did not complete")
+            spool.update(revision=installed["revision"], manifest_sha256=installed["manifest_sha256"],
+                         components=installed["components"])
+            (args.output / "spool-transport.json").write_text(json.dumps(spool, indent=2) + "\n", encoding="utf-8")
         if saturn:
             from hosted_installed_edge import exercise_edge
             from hosted_saturn_fixture import exercise_profiles

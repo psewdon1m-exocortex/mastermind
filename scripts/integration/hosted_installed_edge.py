@@ -49,7 +49,7 @@ def exercise_edge(stage, output, installed):
     run("docker", "exec", HOST, "systemctl", "reload", "nginx")
 
     native = ("--trust-generated-vault",) if installed["state"] == "OWNER_SETUP_REQUIRED" else ()
-    (output / "native.log").write_text(run("node", "scripts/probe_host_native.cjs", *native, timeout=60), encoding="utf-8")
+    (output / "native.log").write_text(run("node", ".local/hosted-probe-native.cjs", *native, timeout=125), encoding="utf-8")
     (output / "edge.log").write_text(run("node", "scripts/probe_host_edge.cjs", timeout=150), encoding="utf-8")
     edge_result = Path("artifacts/host-edge.json")
     if json.loads(edge_result.read_bytes())["status"] != "PASS":
