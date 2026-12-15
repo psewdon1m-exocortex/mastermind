@@ -20,14 +20,52 @@ export async function dashboard(root){
   $('[data-card="heatmap"]',root).classList.add('hoverable');
   reorder($('.grid',root),'dashboard');
   const stopAccess=wireCrusherAccess($('[data-card="crusher_access"]',root));
-  const stopMetrics=poll(async()=>{
-    const m=await api('/api/owner/metrics');if(!root.isConnected)return;
-    for(const id of ['cpu','ram','disk','uptime']){
-      const c=$(`[data-card="${id}"]`,root),data=m[id];let value,scope;
-      if(id==='uptime'){value='Active: '+duration(m.uptime_seconds);scope='Current Core process';}
-      else if(id==='cpu'){value=(data?.percent==null?'Unknown':data.percent.toFixed(1)+'%')+' · cores: '+(data?.cores??'Unknown');scope='Server CPU';}
-      else{value=data?`${data.percent==null?'Unknown':data.percent.toFixed(1)+'%'} · ${humanBytes(data.used)} / ${humanBytes(data.total)}`:'Unknown';scope=id==='disk'?'Canonical Vault filesystem · available to service':'Server RAM';}
-      $('[data-value]',c).textContent=value;$('[data-scope]',c).textContent=scope;progress(c,data?.percent);
+  const metricScopes = {
+    cpu: 'Server CPU',
+    ram: 'Server RAM',
+    disk: 'Canonical Vault filesystem · available to service',
+    uptime: 'Current Core process',
+  };
+  const lastMeasured = new Map();
+  let latestSample;
+  const metricTime = new Intl.DateTimeFormat(undefined, {timeStyle:'medium'});
+  function renderMetrics(metrics){
+    for (const [id, scope] of Object.entries(metricScopes)) {
+      const card = $(`[data-card="${id}"]`, root);
+      const data = metrics?.[id];
+      const number = id === 'uptime' ? metrics?.uptime_seconds : data?.percent;
+      const measured = Number.isFinite(number);
+      if (measured) lastMeasured.set(id, metrics.sampled_at);
+      const sampleTime = lastMeasured.get(id);
+      let value = sampleTime === undefined ? 'Unknown' : 'Stale';
+      if (id === 'uptime' && measured) value = 'Active: ' + duration(number);
+      if (id === 'cpu' && data) value = (measured ? number.toFixed(1) + '%' : value) + ' · cores: ' + (data.cores ?? 'Unknown');
+      if ((id === 'ram' || id === 'disk') && measured) {
+        value = number.toFixed(1) + '% · ' + humanBytes(data.used) + ' / ' + humanBytes(data.total);
+      }
+      const status = measured ? 'Measured' : 'Last measured';
+      $('[data-value]', card).textContent = value;
+      $('[data-scope]', card).textContent = sampleTime === undefined
+        ? scope : scope + ' · ' + status + ' ' + metricTime.format(new Date(sampleTime * 1000));
+      progress(card, measured ? data?.percent : null);
+    }
+  }
+  const stopMetrics = poll(async()=>{
+    try {
+      const metrics = await api('/api/owner/metrics');
+      if (!root.isConnected) return;
+      const timestamp = metrics.sampled_at;
+      if (!Number.isFinite(timestamp) || timestamp <= 0) {
+        renderMetrics(null);
+        return;
+      }
+      const now = performance.now();
+      if (!latestSample || timestamp > latestSample.timestamp) latestSample = {timestamp, receivedAt:now};
+      // The API caches a sample for up to two seconds and the view polls every three seconds.
+      renderMetrics(timestamp === latestSample.timestamp && now - latestSample.receivedAt < 9000 ? metrics : null);
+    } catch (error) {
+      if (error.name !== 'AbortError' && root.isConnected) renderMetrics(null);
+      throw error;
     }
   },3000);
   let selectedPeriod='';
