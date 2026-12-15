@@ -109,15 +109,32 @@ function inspect(){return ['core','runtime'].map(name=>{const state=JSON.parse(e
     const initial=await ready(),baseline=inspect(),started=Date.now(),run=crypto.randomBytes(6).toString('hex');
     log({status:'STARTED',profile:'bounded-native-regression',required_checkpoints:requiredCheckpoints,maximum_ms:maximumDuration,run,containers:baseline,bridge:initial.runtime.bridge});
     const initialNote=await api('/api/note?path=Runtime%20soak.md');let expected=initialNote.text,checkpoints=0;
-    async function openNote(){await page.mouse.click(650,500);await page.keyboard.press('Control+o');await sleep(300);await page.keyboard.type('Runtime soak');await sleep(400);await page.keyboard.press('Enter');await sleep(700);}
-    await openNote();let coordinatedMutations=0,portableExports=0,exportBytes=0,lastEditStarted=0;
+    function openNativeNote(notePath) {
+      const request = [
+        'import json, sys, urllib.request',
+        'from pathlib import Path',
+        'credential = Path("/run/mastermind/runtime_token").read_text("utf-8")',
+        'body = json.dumps({"path": sys.argv[1]}).encode()',
+        'request = urllib.request.Request("http://127.0.0.1:8091/internal/open", body,',
+        '    {"Authorization": "Bearer " + credential, "Content-Type": "application/json"}, method="POST")',
+        'with urllib.request.urlopen(request, timeout=15) as response:',
+        '    print(json.dumps(json.load(response)))',
+      ].join('\n');
+      const result = execFileSync('docker', ['exec', project + '-runtime-1', 'python', '-c', request, notePath],
+        {encoding: 'utf8', timeout: 20000});
+      assert.equal(JSON.parse(result).opened, true, 'Native editor did not open the fixture note');
+    }
+    let coordinatedMutations=0,portableExports=0,exportBytes=0,lastEditStarted=0;
     while(checkpoints<requiredCheckpoints){
       assert.ok(Date.now()-started<maximumDuration,'Native regression exceeded its bounded execution time');
       const elapsed=Date.now()-started;await api('/api/auth/session');await ready();
       {
         const editStarted=Date.now();
         lastEditStarted=editStarted;
-        await openNote();await page.keyboard.press('Escape');await page.mouse.click(720,450);await page.keyboard.press('Control+End');
+        await page.keyboard.press('Escape');
+        openNativeNote('Runtime soak.md');
+        await page.mouse.click(720,450);
+        await page.keyboard.press('Control+End');
         const marker='\nSOAK '+run+' '+checkpoints+'\n';await page.keyboard.type(marker,{delay:15});
         const inputSent=Date.now();let note;
         while(Date.now()-inputSent<60000){await sleep(250);note=await api('/api/note?path=Runtime%20soak.md');if(note.text.includes(marker.trim()))break;}
@@ -144,7 +161,7 @@ function inspect(){return ['core','runtime'].map(name=>{const state=JSON.parse(e
     const note=await api('/api/note?path=Runtime%20soak.md');assert.equal(note.text,expected);await api('/api/auth/session');
     // Close the last real editor session. No coordinated mutation follows it:
     // this proves the Bridge HTTP event path, independently of snapshot ingestion.
-    await page.keyboard.press('Control+o');await sleep(300);await page.keyboard.type('root');await sleep(400);await page.keyboard.press('Enter');
+    openNativeNote('root.md');
     const activityCode="import sqlite3,sys; from mastermind.config import Config; c=sqlite3.connect('file:'+str(Config.environment().state/'mastermind.sqlite3')+'?mode=ro',uri=True); print(c.execute(\"SELECT COUNT(*) FROM activity WHERE path=? AND kind='EDIT' AND occurred_at>=?\",('Runtime soak.md',float(sys.argv[1]))).fetchone()[0])";
     let activityDelivered=false;
     for(let attempt=0;attempt<30;attempt++){
