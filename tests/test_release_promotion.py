@@ -34,7 +34,8 @@ def qualified(tmp_path, promotion):
         return {"path": name, "sha256": gate.digest(path)}
     steps = []
     for name in ("repository", "exposure", "catalog", "python-lint", "bridge-check", "bridge-tests", "bridge-build",
-                 "core-cli", "linux-tests", "real-worker-sandbox", "real-worker-browser", "secret-history", "secret-source"):
+                 "core-cli", "linux-tests", "real-worker-sandbox", "real-worker-browser", "secret-history", "secret-source",
+                 "syntax-probe_host_update"):
         path = tmp_path / (name + ".log")
         path.write_text("Synthetic adversarial-test evidence; never release qualification.\n")
         steps.append({"name": name, "exit_code": 0, "command": ["synthetic-unit-fixture"], "log_sha256": gate.digest(path)})
@@ -65,6 +66,15 @@ def test_complete_qualification_receipts_are_verified(qualified, promotion):
     assert promotion[1].validate_results(record, path, revision, manifest, components) == record["image_ids"]
 
 
+def test_ci_log_name_cannot_select_a_path(qualified, promotion):
+    record, path, revision, manifest, components, save = qualified
+    ci = json.loads((path / "ci.json").read_text())
+    ci["steps"][-1]["name"] = "../syntax-probe_host_update"
+    record["ci"] = save("ci.json", ci)
+    with pytest.raises(ValueError, match="Invalid CI log name"):
+        promotion[1].validate_results(record, path, revision, manifest, components)
+
+
 @pytest.mark.parametrize("fault", ["stale", "missing_check", "missing_log", "changed_log", "failed_ci", "missing_ci_step",
     "changed_raw_evidence", "unbounded_soak", "smoke_soak", "interrupted_soak", "wrong_soak_image", "restart_soak",
     "oom_soak", "no_frames", "few_checkpoints", "stale_soak", "missing_mutation_soak", "missing_export_soak",
@@ -85,7 +95,7 @@ def test_incomplete_or_mismatched_evidence_never_opens_signing(qualified, promot
         if fault == "failed_ci":
             ci["steps"][0]["exit_code"] = 1
         else:
-            ci["steps"].pop()
+            ci["steps"] = [step for step in ci["steps"] if step["name"] != "linux-tests"]
         record["ci"] = save("ci.json", ci)
     elif "soak" in fault or fault in {"no_frames", "few_checkpoints"}:
         soak = json.loads((path / "soak.json").read_text())

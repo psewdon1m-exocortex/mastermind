@@ -98,7 +98,7 @@ def validate_results(record, candidate, revision, manifest_digest, components):
     for step in steps:
         require(type(step.get("exit_code")) is int and step["exit_code"] == 0 and step.get("command"), "CI command failed or was not executed")
         name = step["name"]
-        require(re.fullmatch(r"[a-z0-9-]+", name), "Invalid CI log name")
+        require(re.fullmatch(r"[a-z0-9_-]+", name), "Invalid CI log name")
         log = evidence_file(candidate, (ci_path.parent / (name + ".log")).relative_to(candidate).as_posix())
         require(digest(log) == step.get("log_sha256"), "Executed CI log changed")
     require(set(record.get("checks", {})) == CHECKS, "Complete profile qualification is required")
