@@ -429,11 +429,19 @@ def main():
                 from hosted_install_repair import verify_repair
                 verify_repair(args.output, installed)
             exercise_profiles(saturn, args.output, installed)
+            large_sample = None
+            if args.large_handoff:
+                from hosted_large_handoff import seed_large_handoff
+                large_sample = seed_large_handoff(args.output, installed)
+                local_doctor(installed["version"])
             if args.scheduled_pipelines:
                 script = Path(__file__).with_name("probe_scheduled_backup.py")
                 target = FIXTURE_ORIGIN + "/probe_scheduled_backup.py"
                 run("docker", "cp", str(script), f"{HOST}:{target}")
-                scheduled = run("docker", "exec", HOST, "python3", target, installed["manifest_sha256"], timeout=630)
+                command = ("docker", "exec", HOST, "python3", target, installed["manifest_sha256"])
+                if large_sample is not None:
+                    command += (large_sample["sha256"],)
+                scheduled = run(*command, timeout=630)
                 receipt = json.loads(scheduled.strip().splitlines()[-1])
                 if receipt["status"] != "PASS":
                     raise ValueError("Signed scheduled archive and mirror did not complete")
@@ -441,16 +449,19 @@ def main():
                 receipt.update(revision=installed["revision"], manifest_sha256=installed["manifest_sha256"],
                                components=installed["components"])
                 (args.output / "scheduled-pipelines.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-            large_sample = None
-            if args.large_handoff:
-                from hosted_large_handoff import seed_large_handoff
-                large_sample = seed_large_handoff(args.output, installed)
             if args.lifecycle or args.large_handoff:
                 from hosted_update_fixture import exercise_signed_update
                 exercise_signed_update(args.stage, args.output, installed, installer, helpers, wyvern, large_sample=large_sample)
             if args.fault_recovery:
                 from hosted_fault_recovery import exercise_fault_recovery
-                exercise_fault_recovery(args.stage, args.output, installed, installer, helpers, wyvern)
+                fault = exercise_fault_recovery(args.stage, args.output, installed, installer, helpers, wyvern)
+                if large_sample is not None:
+                    from hosted_large_handoff import check_large_copy
+                    recovered_copy = check_large_copy(fault["recovery"], large_sample)
+                    proof = {key: fault[key] for key in ("status", "revision", "manifest_sha256", "components")}
+                    proof.update(schema="mastermind.hosted-large-recovery.v1", attachment=large_sample,
+                                 original_copy=recovered_copy)
+                    (args.output / "large-recovery.json").write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

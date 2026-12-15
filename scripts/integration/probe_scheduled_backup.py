@@ -3,6 +3,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -23,9 +24,11 @@ NOTE = "Scheduled qualification café.md"
 CONTENT = "# Scheduled qualification\n\nA signed archive and a scoped mirror from the same generation.\n"
 MIRROR_ROOT = "root/# mastermind"
 BASENAME = MIRROR_ROOT + "/" + NOTE
+LARGE_BASENAME = MIRROR_ROOT + "/Host qualification.bin"
+LARGE_BYTES = 350 * 1024**2
 
 
-def core(method, route, *, headers=None, value=None):
+def core(method, route, *, headers=None, value=None, digest_bytes=None):
     connection = http.client.HTTPConnection("127.0.0.1", 18390, timeout=35)
     try:
         body = None if value is None else json.dumps(value)
@@ -34,9 +37,22 @@ def core(method, route, *, headers=None, value=None):
             combined["Content-Type"] = "application/json"
         connection.request(method, route, body, combined)
         response = connection.getresponse()
-        data = response.read(256 * 1024 + 1)
-        if len(data) > 256 * 1024:
-            raise ValueError("The fixture expected a bounded response")
+        if digest_bytes is not None:
+            if response.status != 200 or response.getheader("Content-Length") != str(digest_bytes):
+                raise ValueError(f"The Reader did not advertise the complete attachment (HTTP {response.status})")
+            digest, count = hashlib.sha256(), 0
+            for block in iter(lambda: response.read(1024**2), b""):
+                count += len(block)
+                if count > digest_bytes:
+                    raise ValueError("The Reader exceeded the expected attachment size")
+                digest.update(block)
+            if count != digest_bytes:
+                raise ValueError("The Reader delivered an incomplete attachment")
+            data = digest.hexdigest()
+        else:
+            data = response.read(256 * 1024 + 1)
+            if len(data) > 256 * 1024:
+                raise ValueError("The fixture expected a bounded response")
         return response.status, response.getheaders(), data
     finally:
         connection.close()
@@ -122,7 +138,9 @@ def qualify_due(pipeline, revision):
         subprocess.run(["systemctl", "start", BACKUP_UNIT], check=True, timeout=35)
 
 
-def main(manifest_sha256):
+def main(manifest_sha256, large_sha256=None):
+    if large_sha256 is not None and re.fullmatch(r"[a-f0-9]{64}", large_sha256) is None:
+        raise ValueError("The seeded attachment requires its exact SHA-256")
     if socket.gethostname() != "mastermind-qualification-host" or os.geteuid() != 0:
         raise ValueError("Scheduled Backup qualification requires the owned disposable host")
     if hashlib.sha256((ROOT / "mastermind-release.json").read_bytes()).hexdigest() != manifest_sha256:
@@ -165,10 +183,22 @@ def main(manifest_sha256):
     if status != 206 or range_headers.get("content-range") != f"bytes 3-9/{len(encoded)}" or part != encoded[3:10]:
         raise ValueError(f"Canonical Saturn Reader range differed (HTTP {status}, {len(part)} bytes)")
     assert core("GET", target)[0] == 401
-    print(json.dumps({"status": "PASS", "fixture": "controlled due timestamps in the disposable worker",
-                      "policy_revision": revision, "receipts": receipts, "reader_sha256": hashlib.sha256(body).hexdigest(),
-                      "range_status": status, "anonymous_status": 401}), flush=True)
+    proof = {"status": "PASS", "fixture": "controlled due timestamps in the disposable worker",
+             "policy_revision": revision, "receipts": receipts, "reader_sha256": hashlib.sha256(body).hexdigest(),
+             "range_status": status, "anonymous_status": 401}
+    if large_sha256 is not None:
+        if not any(item["path"] == LARGE_BASENAME and item["type"] == "file" and item["size_bytes"] == LARGE_BYTES
+                   for item in listing["entries"]):
+            raise ValueError("The canonical Saturn mirror did not list the entire seeded attachment")
+        large_route = "/api/owner/resources/content?" + urlencode({"path": LARGE_BASENAME})
+        _, _, actual = core("GET", large_route, headers=owner, digest_bytes=LARGE_BYTES)
+        if actual != large_sha256 or core("GET", large_route)[0] != 401:
+            raise ValueError("The large Reader payload changed or allowed anonymous access")
+        proof["large_reader"] = {"size": LARGE_BYTES, "sha256": actual, "anonymous_status": 401}
+    print(json.dumps(proof), flush=True)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if not 2 <= len(sys.argv) <= 3:
+        raise SystemExit("Use the signed manifest digest and optional fixture attachment digest")
+    main(*sys.argv[1:])
