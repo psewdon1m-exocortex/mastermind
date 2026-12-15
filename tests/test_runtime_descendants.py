@@ -42,12 +42,20 @@ from pathlib import Path
 folder=Path(sys.argv[1])
 if os.fork(): os._exit(0)
 os.setsid()
-(folder/'child.pid').write_text(str(os.getpid()))
+def publish(path, value):
+    staging = path.with_suffix('.pending')
+    staging.write_text(value)
+    staging.replace(path)
+
+writer = folder/'writer.txt'
+publish(writer, 'uncontrolled saved edit')
+publish(folder/'child.pid', str(os.getpid()))
 while True:
-    (folder/'writer.txt').write_text('uncontrolled saved edit')
     time.sleep(.02)
+    publish(writer, 'uncontrolled saved edit')
 """
-former_parent = subprocess.Popen([sys.executable,'-c',code,str(folder)],start_new_session=True)
+former_parent = subprocess.Popen([sys.executable,'-c',code,str(folder)],start_new_session=True,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 supervisor.obsidian = former_parent
 former_parent.wait(timeout=5)
 deadline=time.monotonic()+5
