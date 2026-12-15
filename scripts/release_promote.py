@@ -20,7 +20,7 @@ from pathlib import Path
 from build_release import bootstrap, sign
 from known_problems_gate import FINAL_ONLY, policy_catalog, read_json, require
 from known_problems_gate import verify as known_verify
-from release_candidate import ASSETS, ROOT, digest, verify_registry_images
+from release_candidate import ASSETS, ROOT, digest, require_first_stable, verify_registry_images
 
 BASE_ASSETS = ASSETS | {"qualification-summary.json", "known-problems-pre-signing.json", "attestation.sigstore.json"}
 SIGNED_ASSETS = BASE_ASSETS | {"mastermind-release.json.sig.json", "SHA256SUMS", "SHA256SUMS.sig.json"}
@@ -226,6 +226,9 @@ def finalize(folder, revision, tag, repository, github):
     # Re-exercise anonymous availability in the final fresh job; a stale green
     # result cannot move discovery after an asset was removed or replaced.
     anonymous_verify(folder, revision, tag, repository)
+    summary = read_json(folder / "qualification-summary.json")
+    if summary.get("update_qualification") == "first-stable":
+        require_first_stable(tag, lambda page: github.request("GET", f"/releases?per_page=100&page={page}"))
     github.verify_tag(tag, revision)
     release = github.release(tag)
     require(release and release.get("prerelease") is True and release.get("draft") is False, "No immutable staged release to finalize")

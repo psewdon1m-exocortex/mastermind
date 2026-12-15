@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: mastermind-release-${{ github.ref }}
+  group: mastermind-release
   cancel-in-progress: false
 env:
   RELEASE_REVISION: ${{ github.sha }}
@@ -44,6 +44,7 @@ jobs:
       - name: Validate complete existing qualification before any secret access
         env:
           CANDIDATE_ROOT: ${{ vars.MASTERMIND_CANDIDATE_ROOT }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           test -n "$CANDIDATE_ROOT"
           python scripts/release_candidate.py --candidate "$CANDIDATE_ROOT/$RELEASE_REVISION" \

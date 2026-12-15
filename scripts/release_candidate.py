@@ -23,6 +23,8 @@ COMPONENTS = {"core", "runtime", "worker"}
 CHECKS = {"storage_recovery", "native_runtime", "producer_contracts", "shell_browser", "crusher",
           "security_boundaries", "host_bootstrap", "host_install_repair", "host_update",
           "oldest_supported_update", "fault_recovery", "large_handoff", "reader_pipelines", "resource_limits"}
+FIRST_STABLE = "mastermind-v0.1.0"
+STABLE_TAG = re.compile(r"mastermind-v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
 ASSETS = {"mastermind-release.json", "mastermind-compose.tar.gz", "mastermind.pem", "bootstrap.sh",
           "core.cdx.json", "runtime.cdx.json", "worker.cdx.json", "provenance.json"}
 SHA = re.compile(r"[a-f0-9]{64}")
@@ -79,7 +81,24 @@ def verify_registry_images(components, identities):
             require(actual == identities[name], "Registry image differs from the tested object: " + name)
 
 
-def validate_results(record, candidate, revision, manifest_digest, components):
+def require_first_stable(tag, read_page):
+    require(tag == FIRST_STABLE, "First stable qualification is reserved for " + FIRST_STABLE)
+    for page in range(1, 101):
+        releases = read_page(page)
+        require(isinstance(releases, list) and len(releases) <= 100, "Invalid GitHub releases page")
+        for release in releases:
+            require(isinstance(release, dict) and isinstance(release.get("tag_name"), str) and
+                    type(release.get("draft")) is bool and type(release.get("prerelease")) is bool,
+                    "Invalid GitHub release metadata")
+            release_tag = release["tag_name"]
+            if not release["draft"] and not release["prerelease"] and STABLE_TAG.fullmatch(release_tag):
+                raise ValueError("Existing stable Mastermind requires update qualification: " + release_tag)
+        if len(releases) < 100:
+            return
+    raise ValueError("Mastermind release history exceeds the verified page limit")
+
+
+def validate_results(record, candidate, revision, manifest_digest, components, *, first_stable=False):
     require(record.get("schema") == "mastermind.release-qualification.v1" and record.get("revision") == revision and
             record.get("manifest_sha256") == manifest_digest and record.get("components") == components,
             "Qualification belongs to another source or artifact set")
@@ -101,7 +120,8 @@ def validate_results(record, candidate, revision, manifest_digest, components):
         require(re.fullmatch(r"[a-z0-9_-]+", name), "Invalid CI log name")
         log = evidence_file(candidate, (ci_path.parent / (name + ".log")).relative_to(candidate).as_posix())
         require(digest(log) == step.get("log_sha256"), "Executed CI log changed")
-    require(set(record.get("checks", {})) == CHECKS, "Complete profile qualification is required")
+    expected_checks = CHECKS - {"oldest_supported_update"} if first_stable else CHECKS
+    require(set(record.get("checks", {})) == expected_checks, "Complete profile qualification is required")
     for name, reference in record["checks"].items():
         proof, _ = referenced(candidate, reference)
         require(proof.get("schema") == "mastermind.verification.v1" and proof.get("revision") == revision and
@@ -175,6 +195,7 @@ def prepare(candidate, output, central, revision, tag, repository):
     require(manifest.get("compose_bundle") == {
         "url": f"https://github.com/{repository}/releases/download/{tag}/mastermind-compose.tar.gz",
         "sha256": digest(payload / "mastermind-compose.tar.gz")}, "Bundle URL or bytes differ from this immutable release")
+    from component_inputs import gh
     from component_inputs import read_lock as read_component_pins
 
     pins = read_component_pins()["components"]
@@ -183,7 +204,11 @@ def prepare(candidate, output, central, revision, tag, repository):
             manifest["mastermind"].get("bridge_version") == pins["bridge"]["version"] and
             manifest["mastermind"].get("weaver_version") == pins["weaver"]["version"],
             "Tested group and release manifest must share the exact published component inputs")
-    identities = validate_results(record, candidate, revision, manifest_digest, components)
+    first_stable = "oldest_supported_update" not in record.get("checks", {})
+    if first_stable:
+        require_first_stable(tag, lambda page: json.loads(
+            gh("api", "--hostname", "github.com", f"repos/{repository}/releases?per_page=100&page={page}")))
+    identities = validate_results(record, candidate, revision, manifest_digest, components, first_stable=first_stable)
     security, _ = referenced(candidate, record["supply_chain"])
     for name in COMPONENTS:
         require(record["assets"][name + ".cdx.json"] == security["reports"][name]["files"][".cdx.json"],
@@ -208,7 +233,8 @@ def prepare(candidate, output, central, revision, tag, repository):
         shutil.copyfile(payload / name, output / name)
     summary = {"schema": "mastermind.release-preflight.v1", "status": "PASS", "revision": revision, "tag": tag,
                "repository": repository, "manifest_sha256": manifest_digest, "components": components,
-               "image_ids": identities, "checks": sorted(CHECKS), "qualification_sha256": digest(candidate / "qualification.json"),
+               "image_ids": identities, "checks": sorted(record["checks"]), "qualification_sha256": digest(candidate / "qualification.json"),
+               "update_qualification": "first-stable" if first_stable else "supported-source",
                "native_runtime": record["native_runtime"]["sha256"], "supply_chain": record["supply_chain"]["sha256"],
                "known_problems": known_result, "candidate_assets": record["assets"]}
     (output / "qualification-summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8", newline="\n")

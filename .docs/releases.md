@@ -99,6 +99,8 @@ Before any push, review the complete outgoing diff for backup/recovery, update/r
 
 Tests include real host bootstrap, non-root permissions, malformed signatures/bundles, all three Servitor Backup enrollment profiles, 350 MiB backup/restore/handoff, failed-update recovery, browser/capability boundaries and the bounded native Runtime regression. Per the [owner's acceptance decisions](acceptance-decisions.md), eight-hour endurance and actual 8 GiB payload transfer are excluded and remain explicitly not tested. Updater's bounded transport check sends 4 MiB and rejects oversized declarations before allocation. The current ledger records unfinished gates; this document describes the required release procedure and does not claim that an unpublished candidate is production released.
 
+The release compatibility floor begins with stable 0.1.0. It qualifies a clean installation and supports importing historical archives. For `mastermind-v0.1.0`, preflight can omit the oldest published release update profile only after the full GitHub release history confirms that there is no stable Mastermind predecessor. It uses a read-only GitHub token and the runner's `gh` CLI. Final promotion checks that history again. Group update, saved-copy recovery, and all other release profiles remain required.
+
 ## Protected promotion workflow
 
 GitHub Verify builds with the verified published Bridge and Weaver component pins.

@@ -66,6 +66,41 @@ def test_complete_qualification_receipts_are_verified(qualified, promotion):
     assert promotion[1].validate_results(record, path, revision, manifest, components) == record["image_ids"]
 
 
+def test_first_stable_requires_every_profile_except_the_oldest_release_update(qualified, promotion):
+    record, path, revision, manifest, components, _ = qualified
+    gate = promotion[1]
+    record["checks"].pop("oldest_supported_update")
+    assert gate.validate_results(record, path, revision, manifest, components, first_stable=True) == record["image_ids"]
+    with pytest.raises(ValueError, match="Complete profile qualification"):
+        gate.validate_results(record, path, revision, manifest, components)
+    record["checks"].pop("host_update")
+    with pytest.raises(ValueError, match="Complete profile qualification"):
+        gate.validate_results(record, path, revision, manifest, components, first_stable=True)
+
+
+def test_first_stable_ignores_component_and_prerelease_tags(promotion):
+    gate = promotion[1]
+    rows = [
+        {"tag_name": "bridge-v0.1.1", "draft": False, "prerelease": False},
+        {"tag_name": "weaver-v0.0.1", "draft": False, "prerelease": False},
+        {"tag_name": "mastermind-v0.1.0", "draft": False, "prerelease": True},
+        {"tag_name": "mastermind-v0.0.6", "draft": True, "prerelease": False},
+    ]
+    gate.require_first_stable("mastermind-v0.1.0", lambda page: rows)
+    with pytest.raises(ValueError, match="reserved for mastermind-v0.1.0"):
+        gate.require_first_stable("mastermind-v0.1.1", lambda page: [])
+
+
+def test_first_stable_checks_later_release_pages_and_fails_closed(promotion):
+    gate = promotion[1]
+    first_page = [{"tag_name": f"bridge-v1.0.{i}", "draft": False, "prerelease": False} for i in range(100)]
+    existing = {"tag_name": "mastermind-v0.0.6", "draft": False, "prerelease": False}
+    with pytest.raises(ValueError, match="mastermind-v0.0.6"):
+        gate.require_first_stable("mastermind-v0.1.0", lambda page: {1: first_page, 2: [existing]}[page])
+    with pytest.raises(ValueError, match="Invalid GitHub release"):
+        gate.require_first_stable("mastermind-v0.1.0", lambda page: [{"tag_name": "mastermind-v0.0.6"}])
+
+
 def test_ci_log_name_cannot_select_a_path(qualified, promotion):
     record, path, revision, manifest, components, save = qualified
     ci = json.loads((path / "ci.json").read_text())
@@ -319,6 +354,22 @@ def test_final_alias_never_moves_when_anonymous_smoke_fails(signed_candidate, pr
     monkeypatch.setattr(promoter, "anonymous_verify", unavailable)
     with pytest.raises(ValueError, match="HTTP 404"):
         promoter.finalize(folder, revision, tag, repo, object())
+
+
+def test_first_stable_rechecks_release_history_before_publication(signed_candidate, promotion, monkeypatch):
+    folder, _, revision, _, repo = signed_candidate
+    promoter, _ = promotion
+    summary = folder / "qualification-summary.json"
+    summary.write_text(json.dumps({"update_qualification": "first-stable"}), encoding="utf-8")
+    monkeypatch.setattr(promoter, "anonymous_verify", lambda *args: None)
+
+    class GitHub:
+        def request(self, method, path):
+            assert method == "GET" and path == "/releases?per_page=100&page=1"
+            return [{"tag_name": "mastermind-v0.0.6", "draft": False, "prerelease": False}]
+
+    with pytest.raises(ValueError, match="mastermind-v0.0.6"):
+        promoter.finalize(folder, revision, "mastermind-v0.1.0", repo, GitHub())
 
 
 def test_registry_must_deliver_exact_tested_image_without_saved_credentials(promotion, monkeypatch):
