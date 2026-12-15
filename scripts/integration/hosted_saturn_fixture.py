@@ -2,6 +2,7 @@
 import hashlib
 import ipaddress
 import json
+import re
 import secrets
 import shutil
 import ssl
@@ -198,6 +199,37 @@ def saturn_owner(saturn):
         yield owner
 
 
+ENROLLMENTS = "/api/v1/backup-services"
+
+
+def profile_enrollment(owner, payload, profile, output):
+    response = owner.post(ENROLLMENTS + "/enrollments", json=payload)
+    if response.status_code != 201:
+        raw = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
+        known = {"conflict", "identity_conflict", "invalid_request", "recovery_required", "forbidden",
+                 "unauthorized", "rate_limited", "internal_error"}
+        code = raw.get("code") if isinstance(raw, dict) else ""
+        code = code if isinstance(code, str) and code in known else "UNKNOWN"
+        print(json.dumps({"profile": profile, "event": "SATURN_ENROLLMENT_DENIED",
+                          "http": response.status_code, "code": code}), flush=True)
+        listing = owner.get(ENROLLMENTS)
+        rows = checked(listing, 200)
+        summary = [{"state": row.get("state"), "archive": row.get("archivePipeline") is True,
+                    "mastermind_mirror": row.get("mirrorRoot") == "mastermind",
+                    "same_deployment": row.get("deploymentId") == payload["deploymentId"]}
+                   for row in rows if row.get("namespaceSlug") == "mastermind" and row.get("state") in {"active", "revoked"}]
+        (output / (profile + "-saturn-denial.json")).write_text(
+            json.dumps({"status": response.status_code, "code": code, "registrations": summary}) + "\n", encoding="utf-8",
+        )
+        raise ValueError(f"Saturn did not create the {profile} fixture: HTTP {response.status_code} {code}")
+    created = checked(response, 201)
+    service = created["service"]
+    if (service["namespaceSlug"] != "mastermind" or service["deploymentId"] != payload["deploymentId"]
+            or service["state"] != "active" or not re.fullmatch(r"[a-f0-9-]{36}", service["id"])):
+        raise ValueError("Saturn returned an unexpected fixture registration identity")
+    return created
+
+
 def exercise_profiles(saturn, output, installed):
     receipts = []
     with saturn_owner(saturn) as owner:
@@ -208,7 +240,7 @@ def exercise_profiles(saturn, output, installed):
                        "requireEncryption": True, "name": "Qualification fixture " + profile}
             if "mirror" in scopes:
                 payload["mirrorRoot"] = "mastermind"
-            enrollment = checked(owner.post("/api/v1/backup-services/enrollments", json=payload), 201)
+            enrollment = profile_enrollment(owner, payload, profile, output)
             code = Path(".local/host-fixture/enrollment.json")
             code.write_text(json.dumps({"code": enrollment["code"]}), encoding="utf-8")
             code.chmod(0o600)
@@ -243,6 +275,12 @@ def exercise_profiles(saturn, output, installed):
                     raise ValueError("The scoped disconnect did not follow the same reviewed initialization")
                 (output / (profile + "-disconnect.log")).write_text(disconnected, encoding="utf-8")
                 shutil.copyfile(reviewed, output / reviewed.name)
+                # Local unlink and Saturn's operator-side release of the fixture
+                # slot are distinct. Revoke only the just-created registration.
+                service_id = enrollment["service"]["id"]
+                revoked = checked(owner.delete(f"{ENROLLMENTS}/{service_id}"), 200)
+                if revoked["id"] != service_id or revoked["state"] != "revoked":
+                    raise ValueError("Saturn did not revoke the scoped fixture registration")
     proof = {"schema": "mastermind.hosted-backup-profiles.v1", "status": "PASS", "revision": installed["revision"],
              "manifest_sha256": installed["manifest_sha256"], "components": installed["components"], "profiles": receipts}
     (output / "profiles.json").write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")

@@ -80,10 +80,6 @@ function inspect(){return ['core','runtime'].map(name=>{const state=JSON.parse(e
     await connect();
     if(process.argv.includes('--inspect')){await page.screenshot({path:path.join(output,'initial.png')});log({status:'INSPECT_ONLY',containers:inspect()});return;}
     if(process.argv.includes('--trust-generated-fixture')){
-      const fixture = execFileSync('docker',['exec',project+'-runtime-1','python','-c',
-        "import json; from pathlib import Path; p=Path('/vault/current'); assert (p/'Runtime soak.md').is_file(); assert json.loads((p/'.obsidian/community-plugins.json').read_text())==['mastermind-bridge']; print('OWN_SOAK_FIXTURE')"],
-        {encoding:'utf8',timeout:10000}).trim();
-      assert.equal(fixture,'OWN_SOAK_FIXTURE','Trust is restricted to the generated soak Vault');
       let state, prompt = false;
       const deadline = Date.now() + 90000;
       while(Date.now() < deadline) {
@@ -100,6 +96,10 @@ function inspect(){return ['core','runtime'].map(name=>{const state=JSON.parse(e
         await diagnostic('owner-setup-prompt-missing',state);
         throw Error('The generated Vault trust prompt did not render');
       }
+      const fixture = execFileSync('docker',['exec',project+'-runtime-1','python','-c',
+        "import json; from pathlib import Path; p=Path('/vault/current'); assert (p/'Runtime soak.md').is_file(); assert json.loads((p/'.obsidian/community-plugins.json').read_text())==['mastermind-bridge']; print('OWN_SOAK_FIXTURE')"],
+        {encoding:'utf8',timeout:10000}).trim();
+      assert.equal(fixture,'OWN_SOAK_FIXTURE','Trust is restricted to the generated soak Vault');
       await diagnostic('owner-setup-before-click',state);
       await page.mouse.click(880,608);
       await diagnostic('owner-setup-after-click',await ready());
