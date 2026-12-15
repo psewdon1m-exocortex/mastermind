@@ -31,29 +31,46 @@ const disconnect=process.argv.includes('--disconnect-after');
     const signIn=page.getByLabel('Access Key',{exact:true});
     const settings=page.getByRole('heading',{name:'settings',exact:true});
     const dialog=page.getByRole('dialog',{name:'Initialize Servitor Backup',exact:true});
+    const reconnect=page.getByRole('button',{name:'Reconnect',exact:true});
+    const temporary=new Set([502,503,504]);
     async function openSettings(){
-      await page.goto(origin+'/settings');
-      await signIn.or(settings).waitFor();
-      if(await signIn.isVisible()){
-        const signInWithKey=async()=>{
+      const deadline=Date.now()+120000;
+      while(Date.now()<deadline){
+        const response=await page.goto(origin+'/settings');
+        const http=response.status();
+        if(temporary.has(http)){
+          console.log(JSON.stringify({event:'SETTINGS_RECONNECTING',http}));
+          await page.waitForTimeout(1500);
+          continue;
+        }
+        assert.equal(http,200,'Owner Settings HTML did not load');
+        await signIn.or(settings).or(reconnect).waitFor();
+        if(await reconnect.isVisible()){
+          await page.waitForTimeout(1500);
+          continue;
+        }
+        if(await signIn.isVisible()){
           await signIn.fill(key);
           const [login]=await Promise.all([
-            page.waitForResponse(response=>new URL(response.url()).pathname==='/api/auth/login'&&response.request().method()==='POST'),
+            page.waitForResponse(item=>new URL(item.url()).pathname==='/api/auth/login'&&item.request().method()==='POST'),
             page.getByRole('button',{name:'Enter service',exact:true}).click(),
           ]);
-          return login.status();
-        };
-        let status=await signInWithKey();
-        if(status===429){
-          // Earlier probes share this disposable runner's IP. Honor the
-          // normal login window and retry only an explicit limit response.
-          await page.waitForTimeout(61000);
-          status=await signInWithKey();
+          const status=login.status();
+          if(status===429 || temporary.has(status)){
+            console.log(JSON.stringify({event:'OWNER_LOGIN_RECONNECTING',http:status}));
+            // Respect the normal owner-login window on the shared fixture IP.
+            const delay=status===429?61000:1500;
+            if(Date.now()+delay>=deadline)break;
+            await page.waitForTimeout(delay);
+            continue;
+          }
+          assert.equal(status,200,'Owner settings login failed');
+          await signIn.waitFor({state:'hidden'});
         }
-        assert.equal(status,200,'Owner settings login failed');
-        await signIn.waitFor({state:'hidden'});
+        await settings.waitFor();
+        return;
       }
-      await settings.waitFor();
+      throw Error('Owner Settings did not return after the signed host restarted');
     }
     await openSettings();
     let requestId;
