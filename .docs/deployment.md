@@ -19,7 +19,11 @@ Preparation starts no application and changes no ingress. It generates internal 
 | `KERNEL_URL` | Existing Kernel HTTPS origin |
 | `KERNEL_TOKEN_FILE` | Absolute root-owned mode 0600 file containing the exact machine token, without a trailing newline |
 | `TRUST_CA_FILE` | Optional existing CA bundle; empty selects the system trust store |
-| `MASTERMIND_TIMEZONE` | IANA timezone; defaults to UTC |
+| `MASTERMIND_TIMEZONE` | IANA timezone, with UTC as the default |
+| `MASTERMIND_ACCESS_KEY` | Owner-chosen single-line Access Key. Spaces and Unicode are used as entered. |
+| `MASTERMIND_ACCESS_KEY_FILE` | Absolute path to a root-owned mode 0600 UTF-8 file. Use this instead of the inline field for a multiline key. |
+
+Set one Access Key input before the first install. The installer transfers the exact value to Core's private credential file and clears the two inputs in `.env`. Later installs reuse that credential. Rotate an active key in Settings.
 
 Then run `sudo mastermind-install install`. The installer validates immutable locks and file hashes, pulls the three exact linux/amd64 images, installs or reuses the declared host dependencies, registers only the Mastermind head and scoped clients and initializes only its owned volumes. It preserves other host agent registrations and never installs/reloads Nginx.
 
@@ -55,7 +59,7 @@ Inspect `installation.json`, `mastermind-install status` and `mastermind-install
 
 An operator renders `packaging/nginx/mastermind-server.conf.template` with the exact hostname and existing certificate paths. Include `mastermind-http.conf` once inside the existing `http` block. The template binds Host and TLS SNI, protects private paths, applies upload/rate limits and redacts capability paths. Run `nginx -t`, reload the existing host Nginx, then verify HTTPS from an independent client. Do not expose the raw Runtime, Worker or host agent sockets.
 
-Sign in using the generated Access Key file, open Vault and confirm trust for the expected Vault. In Settings, open Automatic backup to Saturn and choose **Connect backup worker**. Enter a fresh 32-character Mastermind code from Saturn Synchronization and select **Initialize**. The setup code declares archive, mirror or both capabilities. `COMPLETED` requires
+Sign in with the Access Key you supplied during installation, open Vault and confirm trust for the expected Vault. In Settings, open Automatic backup to Saturn and choose **Connect backup worker**. Enter a fresh 32-character Mastermind code from Saturn Synchronization and select **Initialize**. The setup code declares archive, mirror or both capabilities. `COMPLETED` requires
 all declared capabilities; mirror includes the authenticated resource reader.
 Archive-only enrollment does not grant resource reads. Repeat doctor and observe
 the selected schedules and remote receipts. Paired profiles retain one shared

@@ -23,7 +23,7 @@ const disconnect=process.argv.includes('--disconnect-after');
   const identity=execFileSync('docker',['inspect','--format',
     '{{.Config.Hostname}} {{index .Config.Labels "com.docker.compose.project"}}',host],{encoding:'utf8'});
   assert.equal(identity.trim(),'mastermind-qualification-host '+project,'Use the disposable Compose host');
-  const key=execFileSync('docker',['exec',host,'cat','/opt/exocortex/mastermind/secrets/core/bootstrap_access_key'],{encoding:'utf8'}).trim();
+  const key=execFileSync('docker',['exec',host,'cat','/opt/exocortex/mastermind/secrets/core/bootstrap_access_key'],{encoding:'utf8'});
   const browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP mastermind.qualification.test 127.0.0.1:'+port]});
   try{
     const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:1920,height:1080}});

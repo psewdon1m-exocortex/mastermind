@@ -428,12 +428,41 @@ def test_preparation_enforces_directory_and_file_modes_under_restrictive_umask(t
     finally:
         os.umask(previous)
     assert (tmp_path/".env").stat().st_mode & 0o777 == 0o600
+    lines = dict(line.split("=", 1) for line in (tmp_path/".env").read_text().splitlines() if "=" in line)
+    assert {lines[field] for field in ("UPDATER_SOCKET_GID", "NEPTUNE_SOCKET_GID", "GRYPHON_SOCKET_GID")} == {
+        "10001", "10002", "10003",
+    }
+    assert lines["MASTERMIND_ACCESS_KEY"] == lines["MASTERMIND_ACCESS_KEY_FILE"] == ""
+    assert not (tmp_path/"secrets/core/bootstrap_access_key").exists()
     for name in ("core", "runtime", "worker"):
         folder = tmp_path/"secrets"/name
         assert folder.stat().st_mode & 0o777 == 0o750
         assert all(path.stat().st_mode & 0o777 == 0o640 for path in folder.iterdir())
     assert (tmp_path/"secrets/core/worker_token").read_bytes() == (tmp_path/"secrets/worker/worker_token").read_bytes()
     assert not (tmp_path/"secrets/worker/bootstrap_access_key").exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="POSIX installer credential file handling")
+def test_owner_key_is_required_and_compares_exactly_on_reinstall(tmp_path, release_tools):
+    _, installer, _ = release_tools
+    destination = tmp_path / "bootstrap_access_key"
+    with pytest.raises(ValueError, match="Set the owner Access Key"):
+        installer.owner_bootstrap_key({}, destination)
+
+    key = "  İ $literal " + chr(0x27) + chr(0x2028) + chr(0x22) + "  "
+    config = {"MASTERMIND_ACCESS_KEY": key}
+    assert installer.owner_bootstrap_key(config, destination) == key.encode("utf-8")
+    destination.write_bytes(key.encode("utf-8"))
+    assert installer.owner_bootstrap_key({}, destination) is None
+    assert installer.owner_bootstrap_key(config, destination) is None
+    with pytest.raises(ValueError, match="Rotate the existing"):
+        installer.owner_bootstrap_key({"MASTERMIND_ACCESS_KEY": key.strip()}, destination)
+
+    path = tmp_path / ".env"
+    path.write_text("KERNEL_URL=https://kernel.example.test\nMASTERMIND_ACCESS_KEY=" + key + "\n",
+                    encoding="utf-8")
+    installer.update_env(path, {"MASTERMIND_ACCESS_KEY": ""})
+    assert path.read_bytes() == b"KERNEL_URL=https://kernel.example.test\nMASTERMIND_ACCESS_KEY=\n"
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux installer process supervision")

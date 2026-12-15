@@ -95,7 +95,7 @@ async function offerHostRecoveryCopy(job, backup) {
 (async()=>{
   const identity=execFileSync('docker',['inspect','--format','{{.Config.Hostname}} {{index .Config.Labels "com.docker.compose.project"}}',host],{encoding:'utf8'});
   assert.equal(identity.trim(),host+' mastermind-host-qualification','The probe requires the disposable Compose host');
-  const key=execFileSync('docker',['exec',host,'cat','/opt/exocortex/mastermind/secrets/core/bootstrap_access_key'],{encoding:'utf8'}).trim();
+  const key=execFileSync('docker',['exec',host,'cat','/opt/exocortex/mastermind/secrets/core/bootstrap_access_key'],{encoding:'utf8'});
   const browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP mastermind.qualification.test 127.0.0.1:18445']});
   const started=Date.now(),events=[];
   try{

@@ -315,6 +315,7 @@ def install(stage, manifests, prepared, saturn_release=None, *, output=None):
     run("docker", "exec", HOST, "python3", "-c", r"""
 import json
 import os
+import secrets
 import socket
 import sys
 from pathlib import Path
@@ -329,6 +330,7 @@ fixture = Path('/opt/mastermind-qualification-producers')
 update_env(root / '.env', {
     'KERNEL_URL': 'https://' + sys.argv[1], 'MASTERMIND_PUBLIC_URL': 'https://mastermind.qualification.test',
     'KERNEL_TOKEN_FILE': str(fixture / 'kernel.token'), 'TRUST_CA_FILE': str(fixture / 'producers.crt'),
+    'MASTERMIND_ACCESS_KEY': '  qualification-' + secrets.token_urlsafe(24) + '-é  ',
 })
 with Path('/etc/hosts').open('a') as hosts:
     hosts.write('\n172.31.0.2 kernel.mastermind.test volt.mastermind.test chronos.mastermind.test\n'

@@ -18,6 +18,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+from contextlib import ExitStack
 from pathlib import Path
 
 from release_verify import regular, sha256, verify
@@ -29,6 +30,7 @@ ROOT = Path("/opt/exocortex/mastermind")
 POLICY = "mastermind.installation.v1"
 UPDATER_SOCKET = "/run/exocortex/updater.sock"
 MAX_RECOVERY_BYTES = 8 * 1024**3
+ACCESS_KEY_FIELDS = ("MASTERMIND_ACCESS_KEY", "MASTERMIND_ACCESS_KEY_FILE")
 
 
 WYVERN_FAILURES = {
@@ -124,19 +126,24 @@ def parse_env(path):
     if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
         raise ValueError("The service .env must be root-owned mode 0600")
     result = {}
-    for line in value.splitlines():
+    for line in value.split("\n"):
+        line = line.removesuffix("\r")
         if not line or line.startswith("#"):
             continue
         key, separator, text = line.partition("=")
-        if not separator or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key) or key in result or any(c in text for c in "\x00\r\n$`\"'"):
+        if not separator or not re.fullmatch(r"[A-Z][A-Z0-9_]*", key) or key in result:
             raise ValueError("Invalid or duplicate environment assignment")
+        if key != "MASTERMIND_ACCESS_KEY" and any(c in text for c in "\x00\r\n$`\"'"):
+            raise ValueError("Invalid environment value")
+        if key == "MASTERMIND_ACCESS_KEY" and "\r" in text:
+            raise ValueError("Use MASTERMIND_ACCESS_KEY_FILE for a multiline owner Access Key")
         result[key] = text
     return result
 
 
 def update_env(path, changes):
     lines, seen = [], set()
-    for line in path.read_text("utf-8").splitlines():
+    for line in path.read_bytes().decode("utf-8").removesuffix("\n").split("\n"):
         key = line.partition("=")[0]
         if key in changes:
             line = key+"="+changes[key]
@@ -151,7 +158,7 @@ def prepare(directory):
         raise ValueError("An existing installation cannot be prepared again")
     manifest = json.loads(regular(directory/"mastermind-release.json", 2*1024**2))
     internal = {key: secrets.token_urlsafe(32) for key in ("runtime_token", "bridge_token", "vnc_password", "worker_token",
-                "bootstrap_access_key", "updater_token", "neptune_control_token", "neptune_export_token")}
+                "updater_token", "neptune_control_token", "neptune_export_token")}
     scopes = {"core": internal, "runtime": {k: internal[k] for k in ("runtime_token", "bridge_token", "vnc_password")},
               "worker": {"worker_token": internal["worker_token"]}}
     secret_root = directory/"secrets"
@@ -164,6 +171,7 @@ def prepare(directory):
         folder.chmod(0o750)  # bootstrap runs under umask 077; enforce group traversal
         for name, value in values.items():
             write(folder/name, value, mode=0o640, gid=10001, exclusive=True)
+    # Compose needs distinct provisional groups before the signed host services create their groups.
     constants = {"MASTERMIND_VERSION": manifest["version"],
         **{"MASTERMIND_"+k.upper()+"_IMAGE": v for k, v in manifest["mastermind"]["components"].items()},
         "MASTERMIND_RELEASE_SHA256": sha256(directory/"mastermind-release.json"),
@@ -171,9 +179,11 @@ def prepare(directory):
         "UPDATER_COMPOSE_FILE": "compose.production.yaml", "UPDATER_COMPOSE_SERVICE": "core",
         "UPDATER_CONTAINER_NAME": "mastermind-core-1", "UPDATER_IMAGE_VARIABLE": "MASTERMIND_CORE_IMAGE",
         "UPDATER_VERSION_VARIABLE": "MASTERMIND_VERSION", "UPDATER_LOCAL_HEALTH_URL": "http://127.0.0.1:18390/healthz",
-        "UPDATER_CONTROL_TOKEN": internal["updater_token"], "UPDATER_SOCKET_GID": "10001", "NEPTUNE_SOCKET_GID": "10001"}
+        "UPDATER_CONTROL_TOKEN": internal["updater_token"], "UPDATER_SOCKET_GID": "10001",
+        "NEPTUNE_SOCKET_GID": "10002", "GRYPHON_SOCKET_GID": "10003"}
     text = "# OPERATOR INPUT — edit only this section; values are literal, never shell code.\n" \
         "MASTERMIND_PUBLIC_URL=\nKERNEL_URL=\nKERNEL_TOKEN_FILE=\nTRUST_CA_FILE=\nMASTERMIND_TIMEZONE=UTC\n" \
+        "MASTERMIND_ACCESS_KEY=\nMASTERMIND_ACCESS_KEY_FILE=\n" \
         "\n# GENERATED — installer and signed release own these values.\n"
     write(directory/".env", text+"".join(k+"="+v+"\n" for k, v in constants.items()), exclusive=True)
     write(directory/"installation.json", json.dumps({"schema": POLICY, "state": "PREPARED", "version": manifest["version"]})+"\n")
@@ -189,9 +199,19 @@ def origin(value):
     return parsed.hostname
 
 
-def compose(directory, *args, **kwargs):
-    return run(["docker", "compose", "--env-file", str(directory/".env"), "-f", str(directory/"compose.production.yaml"),
-                "--project-directory", str(directory), *args], cwd=directory, **kwargs)
+def compose(directory, *args, config=None, **kwargs):
+    env_file = directory/".env"
+    if config is None:
+        config = parse_env(env_file)
+    with ExitStack() as inputs:
+        if any(config.get(field) for field in ACCESS_KEY_FIELDS):
+            # Keep a pending owner key out of Compose parsing, including a pre-install status call.
+            profile_env = inputs.enter_context(tempfile.NamedTemporaryFile(mode="w", encoding="utf-8"))
+            profile_env.writelines(f"{name}={value}\n" for name, value in config.items() if name not in ACCESS_KEY_FIELDS)
+            profile_env.flush()
+            env_file = Path(profile_env.name)
+        return run(["docker", "compose", "--env-file", str(env_file), "-f", str(directory/"compose.production.yaml"),
+                    "--project-directory", str(directory), *args], cwd=directory, **kwargs)
 
 
 def validate_profile(rendered, images, directory):
@@ -281,6 +301,30 @@ def validate_host_binding(rendered, directory):
         raise ValueError(occupied)
 
 
+def owner_bootstrap_key(config, destination):
+    inline, key_file = (config.get(field, "") for field in ACCESS_KEY_FIELDS)
+    if inline and key_file:
+        raise ValueError("Set one owner Access Key input in .env")
+    key = inline.encode("utf-8")
+    if key_file:
+        path = Path(key_file)
+        if not path.is_absolute():
+            raise ValueError("MASTERMIND_ACCESS_KEY_FILE must name an absolute root-owned file")
+        info = path.lstat()
+        if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
+            raise ValueError("MASTERMIND_ACCESS_KEY_FILE must be root-owned mode 0600")
+        key = regular(path, 128*1024)
+        key.decode("utf-8")
+    if destination.exists() or destination.is_symlink():
+        saved = regular(destination, 128*1024)
+        if key and key != saved:
+            raise ValueError("Rotate the existing owner Access Key in Settings")
+        return None
+    if not key:
+        raise ValueError("Set the owner Access Key in the OPERATOR INPUT section of .env")
+    return key
+
+
 def install(directory):
     if directory != ROOT or platform.machine() != "x86_64":
         raise ValueError("The qualified production profile requires /opt/exocortex/mastermind on Linux amd64")
@@ -313,10 +357,17 @@ def install(directory):
     token = regular(token_path, 128*1024).decode("utf-8")
     if not token or any(ord(c) < 33 or ord(c) > 126 or c in "'\"$`" for c in token):
         raise ValueError("Kernel machine credential must be an exact HTTP header token without a trailing newline")
-    run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=15)
-    rendered = json.loads(compose(directory, "config", "--format", "json", capture=True))
+    owner_path = directory/"secrets/core/bootstrap_access_key"
+    owner_key = owner_bootstrap_key(config, owner_path)
+    run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=15, operation="check Docker availability")
+    rendered = json.loads(compose(directory, "config", "--format", "json", capture=True,
+                                  config=config, operation="validate prepared Compose"))
     validate_profile(rendered, manifest["mastermind"]["components"], directory)
     validate_host_binding(rendered, directory)
+    if owner_key is not None:
+        write(owner_path, owner_key, mode=0o640, gid=10001, exclusive=True)
+    if any(config.get(field) for field in ACCESS_KEY_FIELDS):
+        update_env(directory/".env", dict.fromkeys(ACCESS_KEY_FIELDS, ""))
     write(directory/"secrets/core/kernel_token", token, mode=0o640, gid=10001)
     ca_path = Path(config.get("TRUST_CA_FILE") or "/etc/ssl/certs/ca-certificates.crt")
     write(directory/"secrets/core/trust_ca.crt", regular(ca_path, 2*1024**2), mode=0o644)
@@ -389,7 +440,8 @@ def install(directory):
     write(directory/"installation.json", json.dumps({"schema": POLICY, "state": "OWNER_SETUP_REQUIRED" if setup else "LOCAL_READY", "version": manifest["version"],
           "installed_at": time.time(), "edge": "NOT_VERIFIED", "doctor": diagnostic})+"\n")
     print("Mastermind "+manifest["version"]+(" is installed; native owner setup is pending." if setup else " is ready on 127.0.0.1:18390."))
-    print("Initial owner Access Key: /opt/exocortex/mastermind/secrets/core/bootstrap_access_key (value not printed).")
+    if owner_key is not None:
+        print("Owner Access Key configured from OPERATOR INPUT.")
     print("Next: configure host Nginx using packaging/nginx, nginx -t, then verify canonical HTTPS from outside this host.")
     if setup:
         print("Sign in, open Vault and complete Obsidian's native trust prompt. Then run mastermind-install doctor; readiness requires a verified Bridge.")
