@@ -30,6 +30,35 @@ def run(*args, timeout=180):
     return result.stdout
 
 
+def local_doctor(version):
+    command = ("docker", "exec", HOST, "docker", "exec", "mastermind-core-1", "mastermind", "doctor")
+    required = {"updater", "register", "kasmvnc", "worker", "runtime", "chronos", "neptune"}
+    deadline = time.monotonic() + 90
+    while True:
+        result = subprocess.run(command, check=False, capture_output=True, text=True, timeout=20)
+        try:
+            report = json.loads(result.stdout)
+        except ValueError:
+            raise ValueError(f"Mastermind doctor returned no typed report (exit {result.returncode})") from None
+        status = report["status"]
+        dependencies = report["dependencies"]
+        backup = dependencies["neptune"]
+        if (report["version"] != version or report["live"] is not True or report["canonical_ready"] is not True
+                or not required <= set(dependencies) or (status, result.returncode) not in {("READY", 0), ("NOT_READY", 1)}):
+            raise ValueError("Doctor did not report the installed live canonical profile")
+        failures = {name for name, item in dependencies.items() if item["status"] != "PASS"}
+        if not failures and status == "READY":
+            return report
+        needs_backup = backup.get("code") == "NEPTUNE_INCOMPATIBLE" and backup["status"] == "FAIL"
+        if failures == {"neptune"} and needs_backup and status == "NOT_READY":
+            return report
+        if (failures - {"runtime"} == ({"neptune"} if needs_backup else set())
+                and dependencies["runtime"]["status"] == "PENDING" and time.monotonic() < deadline):
+            time.sleep(2)
+            continue
+        raise ValueError("Doctor reported unexpected non-ready dependencies: " + ", ".join(sorted(failures)))
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()

@@ -2,7 +2,7 @@
 import json
 import secrets
 
-from hosted_signed_bootstrap import HOST, HOST_ROOT, PROJECT, run
+from hosted_signed_bootstrap import HOST, HOST_ROOT, PROJECT, local_doctor, run
 
 GUARD = r"""
 import hashlib, http.client, json, os, socket, sys
@@ -64,7 +64,7 @@ def verify_repair(output, installed):
     after = json.loads(run("docker", "exec", HOST, "python3", "-c", GUARD, marker, "verify"))
     if before != after or actual != run("docker", "exec", HOST, "sha256sum", manifest).split()[0]:
         raise ValueError("Repair changed canonical data, credentials or the signed release identity")
-    doctor = json.loads(run("docker", "exec", HOST, "docker", "exec", "mastermind-core-1", "mastermind", "doctor", timeout=90))
+    doctor = local_doctor(installed["version"])
     if not doctor["canonical_ready"] or doctor["dependencies"]["updater"]["status"] != "PASS":
         raise ValueError("The repaired deployment did not regain local readiness")
     receipt = {"schema": "mastermind.hosted-repair.v1", "status": "PASS", "revision": installed["revision"],

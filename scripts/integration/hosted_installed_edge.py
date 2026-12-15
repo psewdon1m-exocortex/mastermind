@@ -3,7 +3,7 @@ import json
 import shutil
 from pathlib import Path
 
-from hosted_signed_bootstrap import HOST, HOST_ROOT, PROJECT, run
+from hosted_signed_bootstrap import HOST, HOST_ROOT, PROJECT, local_doctor, run
 
 DOMAIN = "mastermind.qualification.test"
 TLS_ROOT = "/opt/mastermind-qualification-edge"
@@ -59,7 +59,7 @@ def exercise_edge(stage, output, installed):
         artifact = edge_result.with_name(screenshot)
         if artifact.is_file():
             shutil.copyfile(artifact, output / screenshot)
-    doctor = json.loads(run("docker", "exec", HOST, "docker", "exec", "mastermind-core-1", "mastermind", "doctor", timeout=90))
+    doctor = local_doctor(installed["version"])
     if doctor["dependencies"]["runtime"]["status"] != "PASS" or not doctor["canonical_ready"]:
         raise ValueError("Doctor did not confirm canonical storage and the native Bridge through the host")
     receipt = {"schema": "mastermind.hosted-ingress.v1", "status": "PASS", "revision": installed["revision"],
