@@ -386,17 +386,37 @@ assert not owned_containers()
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
     listener.bind(('127.0.0.1', 18390))
     listener.listen()
-    attempt = subprocess.run(['mastermind-install', 'install'], capture_output=True, text=True, timeout=30)
-    if attempt.returncode != 1 or 'Host port 127.0.0.1:18390 is already in use' not in attempt.stderr + attempt.stdout:
-        raise ValueError('Signed installer did not reject the fixture port collision')
-assert before == (installation.read_bytes(), env_file.read_bytes())
-assert not secret.exists() and not owned_containers()
-print(json.dumps({'status': 'PASS', 'owner': 'separate disposable host listener',
-                  'address': '127.0.0.1:18390', 'credential_write': False, 'containers_created': 0}))
-""", prepared["manifest_sha256"], timeout=50))
+    attempt = subprocess.run(['mastermind-install', 'install'], capture_output=True, text=True, timeout=45)
+    failed_output = attempt.stderr + attempt.stdout
+expected = 'Host port 127.0.0.1:18390 is already in use'
+known_causes = {
+    'PORT_COLLISION': (expected,),
+    'CONFIGURATION': ('invalid origin', 'Invalid canonical', 'ZoneInfo', 'absolute root-owned file',
+                      'root-owned and private', 'exact HTTP header token', 'immutable image lock'),
+    'TRUST': ('differs from signed inventory', 'signature verification', 'Environment release lock'),
+    'DOCKER': ('docker info', 'docker compose', 'Docker daemon', 'unsupported port'),
+    'PROFILE': ('privilege profile', 'unsupported port', 'required credential or agent directory',
+                'crosses a data boundary'),
+    'INSTALL_LOCK': ('mastermind-install.lock', 'Resource temporarily unavailable'),
+    'UPSTREAM': ('install signed', 'configure Servitor', 'signed Wyvern'),
+}
+diagnosis = [code for code, markers in known_causes.items()
+             if any(marker in failed_output for marker in markers)]
+containers = owned_containers().splitlines()
+changed = before != (installation.read_bytes(), env_file.read_bytes())
+credential = secret.exists()
+passed = attempt.returncode == 1 and expected in failed_output and not any((changed, credential, containers))
+print(json.dumps({'status': 'PASS' if passed else 'FAIL', 'owner': 'separate disposable host listener',
+                  'address': '127.0.0.1:18390', 'credential_write': credential,
+                  'containers_created': len(containers), 'state_changed': changed,
+                  'installer_exit': attempt.returncode, 'installer_diagnosis': diagnosis}))
+""", prepared["manifest_sha256"], timeout=65))
         port.update(revision=prepared["revision"], manifest_sha256=prepared["manifest_sha256"],
                     components=prepared["components"])
         (output / "install-port-preflight.json").write_text(json.dumps(port, indent=2) + "\n", encoding="utf-8")
+        if any(port[key] for key in ("state_changed", "credential_write", "containers_created")):
+            raise ValueError("The rejected installation changed its disposable host state")
+        print(json.dumps(port), flush=True)
     try:
         run("docker", "exec", HOST, "mastermind-install", "install", timeout=800)
     except subprocess.CalledProcessError:
