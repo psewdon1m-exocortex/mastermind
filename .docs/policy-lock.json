@@ -1,10 +1,9 @@
 {
   "schema": "mastermind.policy-reference.v1",
   "repository": "https://github.com/psewdon1m-exocortex/general",
-  "authority_revision": "01da45dc58ef11af28cfad40bc5f475dec9eeb63",
+  "authority_revision": "118dff74a9717bc816a5d2805ae3e7551fe8abdc",
   "files": {
-    "PART_12_KNOWN_DEPLOYMENT_AND_OPERATIONS_PROBLEMS.md": "4efea5c78c773e3afba27ed28eb7a994e894c1837c59202a5849b3bb064eeea4"
+    "PART_12_KNOWN_DEPLOYMENT_AND_OPERATIONS_PROBLEMS.md": "296d474231b1ffcac8939584267c3a1605872e5041b0f7e8486158a207f7eb40"
   },
-  "publication_ready": false,
-  "publication_blocker": "Mastermind must qualify the signed Servitor dependency set and its exact release artifacts before publication."
+  "publication_ready": true
 }

@@ -157,6 +157,24 @@ def test_checkout_uses_locked_commit_and_never_falls_back(policy_reference, tmp_
         gate.policy_catalog(root, central)
 
 
+def test_stale_sibling_fetches_the_immutable_published_catalog(policy_reference, monkeypatch):
+    root, lock, body = policy_reference
+    sibling = root.parent / '.docs'
+    sibling.mkdir()
+    subprocess.run(['git', '-C', str(sibling), 'init', '-q'], check=True)
+    (sibling / gate.CATALOG).write_text('Uncommitted revisions are outside the release catalog.')
+    urls = []
+
+    def response(url, timeout):
+        urls.append(url)
+        assert timeout == 20
+        return io.BytesIO(body)
+
+    monkeypatch.setattr(gate.urllib.request, 'urlopen', response)
+    assert gate.policy_catalog(root) == (lock, body)
+    assert urls == [f'https://raw.githubusercontent.com/psewdon1m-exocortex/general/{lock["authority_revision"]}/{gate.CATALOG}']
+
+
 def test_foreign_policy_source_is_rejected_before_io(policy_reference, monkeypatch):
     root, lock, _ = policy_reference
     lock['repository'] = 'https://example.invalid/foreign'

@@ -42,19 +42,18 @@ assets are no longer copied into Mastermind. [policy-lock.json](policy-lock.json
 now records the central repository, immutable baseline revision and Part 12 digest
 needed for reproducible evidence verification. It is not a competing source of rules.
 
-The policy lock includes the December Servitor decisions and the matching Part 12
-catalog from the same immutable General revision. The reference currently sets
-**publication_ready: false** pending signed-host qualification and verification
-of the exact Mastermind release artifacts. Promotion requires a complete Part 12
-report tied to the source revision and manifest, including the final signature
-and public asset checks.
+The release policy is pinned to the published General revision `118dff7`.
+The policy lock records adoption of that immutable catalog. Promotion requires
+a Part 12 report for the exact source revision and manifest, executed evidence
+for the applicable Mastermind checks, and the final signature and public asset
+checks. Bridge and Weaver use their component packaging and host contract
+profiles in their independent workflows.
 
 Verification reads the locked commit through `--central-checkout` or
-`MASTERMIND_POLICY_CHECKOUT`. The sibling `.docs` Git checkout is used automatically
-when present. Its working-tree edits do not alter pinned evidence. In an isolated
-checkout, only the pinned Part 12 file is fetched from the fixed official repository
-over HTTPS with a size limit and SHA-256 verification. Network, revision or digest
-failure fails the check; there is no fallback to changing `main` or cached acceptance.
+`MASTERMIND_POLICY_CHECKOUT`. The sibling `.docs` Git checkout supplies the
+catalog when it contains the pinned object. Otherwise verification fetches that immutable Part 12 file from
+the official repository over HTTPS and checks the size and SHA-256. An
+explicitly configured checkout must contain the pinned revision.
 This is build/verification behavior, not a production runtime dependency.
 
 ```text

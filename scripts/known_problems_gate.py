@@ -44,14 +44,20 @@ def policy_catalog(root, central=None):
             type(lock.get("publication_ready")) is bool, "Invalid central policy reference")
     configured = os.environ.get("MASTERMIND_POLICY_CHECKOUT")
     checkout = central or (Path(configured) if configured else None)
-    if checkout is None and (root.parent / ".docs" / ".git").exists():
-        checkout = root.parent / ".docs"
+    artifact = revision + ":" + CATALOG
+    sibling = root.parent / ".docs"
+    if checkout is None and (sibling / ".git").exists():
+        # A developer's sibling checkout may be older than the adopted release policy.
+        available = subprocess.run(["git", "-C", str(sibling), "cat-file", "-e", artifact],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        if available.returncode == 0:
+            checkout = sibling
     limit = 2 * 1024 * 1024
     if checkout is not None:
         command = ["git", "-C", str(checkout)]
-        size = int(subprocess.check_output([*command, "cat-file", "-s", revision + ":" + CATALOG], timeout=20))
+        size = int(subprocess.check_output([*command, "cat-file", "-s", artifact], timeout=20))
         require(0 < size <= limit, "Oversized central catalog")
-        body = subprocess.check_output([*command, "show", revision + ":" + CATALOG], timeout=20)
+        body = subprocess.check_output([*command, "show", artifact], timeout=20)
     else:
         url = f"https://raw.githubusercontent.com/psewdon1m-exocortex/general/{revision}/{CATALOG}"
         with urllib.request.urlopen(url, timeout=20) as response:

@@ -168,8 +168,9 @@ stack qualification. The earlier context-indexing report is historical.
 
 [Governance](governance.md) documents `.docs/policy-lock.json` and offline central
 checkout selection. Standalone verification can fetch the immutable catalog with
-digest verification. CI still requires every active ID and exact candidate evidence;
-removing copied Markdown never disables the gate. `publication_ready: false` remains
-a blocker until current central changes and implementation gaps are qualified.
+digest verification. CI lints the catalog and runs checks for the affected
+release profiles. Pre-signing verifies exact-candidate evidence for the
+applicable checks and requires a reasoned exclusion for each inapplicable ID.
+The policy lock records adoption of the published central revision.
 Release bundles include the active documentation and history under `docs/`, with
 README as the only root Markdown document. They do not embed a second policy tree.
