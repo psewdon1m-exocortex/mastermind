@@ -259,9 +259,15 @@ def provision_register(cert, credentials, *, recovery_material=False):
         registered = checked(kernel.put("/api/register/entries", json={"entries": entries}), 200)
         if registered["value_migration"]["required"]:
             raise ValueError("The disposable Kernel Register did not adopt Volt references")
+        # Servitor checks and prepares the signed group with this head's
+        # machine credential. Its 0.6.33 Register client resolves the present
+        # release metadata keys in one batch.
+        servitor_repositories = {"kernel", "volt", "saturn", "chronos", "laboratory", "neptune",
+                                 "gryphon", "wyvern", "updater", "mastermind"}
+        release_keys = sorted(items.keys() & {f"repositories.{role}.url" for role in servitor_repositories})
         scopes = {
             "chronos-machine": [*chronos, "repositories.chronos.url", "services.chronos.url"],
-            "mastermind-machine": [*application, "services.chronos.sni", "services.chronos.port"],
+            "mastermind-machine": [*application, "services.chronos.sni", "services.chronos.port", *release_keys],
             "servitor-machine": ["repositories.mastermind.url", "repositories.gryphon.url", "repositories.wyvern.url",
                                  "repositories.updater.url", "repositories.servitor.url"],
         }
@@ -269,3 +275,8 @@ def provision_register(cert, credentials, *, recovery_material=False):
             checked(kernel.put("/api/machine-principals/" + name, json={
                 "token_sha256": hashlib.sha256(credentials[name].encode()).hexdigest(),
                 "allowed_keys": allowed, "enabled": True}), 200)
+        resolved = checked(kernel.post("/api/v1/register/resolve", json={"keys": release_keys},
+                           headers={"Authorization": "Bearer " + credentials["mastermind-machine"]}), 200)
+        if (resolved["schema"] != "exocortex.register.resolution.v1" or set(resolved["values"]) != set(release_keys)
+                or resolved["values"]["repositories.mastermind.url"]["value"] != public["repositories.mastermind.url"]):
+            raise ValueError("The Mastermind head cannot resolve its scoped signed release metadata")
