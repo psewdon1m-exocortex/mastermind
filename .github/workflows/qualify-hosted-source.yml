@@ -1,23 +1,54 @@
-name: Retire the disposable empty registry seed
-on: workflow_dispatch
-permissions: {}
+name: Check qualification journal boundaries
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        type: string
+        required: true
+permissions:
+  contents: read
 jobs:
-  cleanup:
+  journal:
     if: github.repository == 'psewdon1m-exocortex/mastermind' && github.ref_name == 'codex/mastermind-qualification-transport'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      packages: write
+    timeout-minutes: 8
     steps:
-      - name: Remove the package only if it contains just the exact empty seed
+      - name: Observe controlled ordinary and namespaced errors
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
         run: |
-          path=orgs/psewdon1m-exocortex/packages/container/mastermind%2Fqualification
-          [[ $(gh api "$path" --jq .visibility) == public ]]
-          versions=$(gh api "$path/versions?per_page=100")
-          jq -e 'length == 1 and .[0].name == "sha256:07ad1aeeb5419c34d0ab00a679f4596f7f2baf787e062293fc22f016ef4deaac" and .[0].metadata.container.tags == ["initial-private-package"]' <<< "$versions"
-          gh api --method DELETE "$path"
-          printf 'Removed the synthetic empty package\n'
-
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ && $(cat /proc/1/comm) == systemd ]]
+          main=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main)
+          [[ "${main%%$'\t'*}" == "$REVISION" ]]
+          since="@$(date +%s)"
+          unit=mastermind-qualification-wyvern
+          normal=mastermind-qualification-normal
+          marker=mastermind-controlled-namespace-failure
+          set +e
+          sudo systemd-run --quiet --wait --collect --unit="$unit" --property=LogNamespace=wyvern \
+            /bin/sh -c 'printf "%s\n" "$1" >&2; exit 42' fixture "$marker"
+          actual=$?
+          set -e
+          [[ "$actual" -eq 42 ]]
+          sudo systemd-run --quiet --wait --collect --unit="$normal" /bin/echo mastermind-controlled-ordinary-log
+          sudo journalctl --namespace=wyvern --sync
+          sudo journalctl --sync
+          sudo journalctl --namespace=wyvern --rotate
+          sudo journalctl --namespace=wyvern --unit="$unit" --since="$since" --no-pager -n 35 -o cat |
+            grep -Fx "$marker"
+          sudo journalctl --unit="$normal" --since="$since" --no-pager -n 35 -o cat |
+            grep -Fx 'mastermind-controlled-ordinary-log'
+          if sudo journalctl --unit="$unit" --since="$since" --no-pager -n 35 -o cat | grep -Fx "$marker"; then
+            echo 'Unexpected duplicate in the default journal' >&2
+            exit 1
+          fi
+          jq -n --arg revision "$REVISION" --arg run "$GITHUB_RUN_ID" \
+            '{status:"PASS",revision:$revision,run_id:$run,namespace:"wyvern",exit_code:42,after_unit_collect:true,after_rotation:true,ordinary_log_checked:true,bounded_tail:35}' \
+            > "$RUNNER_TEMP/qualification-journal.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: qualification-journal
+          path: ${{ runner.temp }}/qualification-journal.json
+          if-no-files-found: error
+          retention-days: 7
