@@ -10,6 +10,10 @@ on:
         description: SHA-256 of the assembled unsigned release manifest
         required: true
         type: string
+      update_followup:
+        description: Repeat update and recovery after this exact manifest already passed spool and scheduled Backup
+        default: false
+        type: boolean
 permissions:
   contents: read
   actions: read
@@ -83,6 +87,8 @@ jobs:
           npm ci --ignore-scripts
           npx --no-install playwright install --with-deps chromium
           python scripts/component_inputs.py prepare --output .local/verify-components
+          python scripts/fetch_embedding_model.py
+          python scripts/fetch_curator_model.py
           cp scripts/probe_host_native.cjs .local/hosted-probe-native.cjs
           cp scripts/probe_host_enrollment.cjs .local/hosted-probe-enrollment.cjs
       - name: Exercise the exact release manifest on a fresh signed Servitor host
@@ -90,15 +96,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HOSTED_BUILD_RUN: ${{ steps.build.outputs.run }}
           HOSTED_BUILD_ATTEMPT: ${{ steps.build.outputs.attempt }}
+          UPDATE_FOLLOWUP: ${{ inputs.update_followup }}
         run: |
+          options=(--install --profiles --lifecycle --fault-recovery --large-handoff)
+          if [[ "$UPDATE_FOLLOWUP" != 'true' ]]; then
+            options+=(--scheduled-pipelines --spool-transport)
+          fi
           python "$RUNNER_TEMP/hosted-exact/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
             --registry-receipt .local/hosted-registry/registry.json --manifest-sha256 "$EXPECTED_MANIFEST_SHA256" \
             --stage "$RUNNER_TEMP/exact-signed-host" --output artifacts/hosted-bootstrap \
-            --install --profiles --lifecycle --fault-recovery --large-handoff --scheduled-pipelines --spool-transport
+            "${options[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
           name: exact-host-${{ inputs.revision }}-${{ github.run_attempt }}
-          path: artifacts/hosted-bootstrap/
+          path: |
+            artifacts/hosted-bootstrap/
+            artifacts/candidate-*.log
           if-no-files-found: warn
           retention-days: 90
