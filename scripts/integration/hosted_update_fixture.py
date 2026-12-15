@@ -21,7 +21,7 @@ def verify_update_receipt(path, expected_version, previous_version, expected_sha
     return receipt
 
 
-def exercise_signed_update(stage, output, installed, installer, helpers, wyvern):
+def exercise_signed_update(stage, output, installed, installer, helpers, wyvern, *, large_sample=None):
     version = installed["version"]
     major, minor, patch = version.split(".")
     target = f"{major}.{minor}.{int(patch) + 1}"
@@ -38,6 +38,9 @@ def exercise_signed_update(stage, output, installed, installer, helpers, wyvern)
         raise ValueError("Unexpected signed update discovery inventory")
     (output / "group-update.log").write_text(run("node", "scripts/probe_host_update.cjs", target, timeout=1250), encoding="utf-8")
     updated = verify_update_receipt(Path(f"artifacts/host-update-{target}.json"), target, version, target_sha)
+    if large_sample is not None:
+        from hosted_large_handoff import check_large_copy
+        outbound = check_large_copy(updated, large_sample)
     (output / "group-return.log").write_text(
         run("node", "scripts/probe_host_update.cjs", version, "--manual-rollback", timeout=1250), encoding="utf-8",
     )
@@ -47,4 +50,11 @@ def exercise_signed_update(stage, output, installed, installer, helpers, wyvern)
              "manifest_sha256": installed["manifest_sha256"], "components": installed["components"],
              "fixture_version": target, "fixture_manifest_sha256": target_sha, "update": updated, "return": returned}
     (output / "group-update.json").write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
+    if large_sample is not None:
+        from hosted_large_handoff import LIMIT_BYTES
+        inbound = check_large_copy(returned, large_sample)
+        large = {key: proof[key] for key in ("status", "revision", "manifest_sha256", "components")}
+        large.update(schema="mastermind.hosted-large-handoff.v1", configured_limit=LIMIT_BYTES, attachment=large_sample,
+                     operator_copies=[outbound, inbound])
+        (output / "large-handoff.json").write_text(json.dumps(large, indent=2) + "\n", encoding="utf-8")
     return proof

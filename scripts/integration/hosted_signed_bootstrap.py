@@ -256,6 +256,7 @@ def main():
     parser.add_argument("--lifecycle", action="store_true", help="Exercise signed reinstall, group update and manual return")
     parser.add_argument("--fault-recovery", action="store_true", help="Restore the original operator copy after interrupting an owned update")
     parser.add_argument("--spool-transport", action="store_true", help="Exercise scoped signed Servitor backup spool transport")
+    parser.add_argument("--large-handoff", action="store_true", help="Qualify a 350 MiB saved-copy round trip using the explicit large profile")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("The hosted bootstrap probe requires a disposable GitHub-hosted runner")
@@ -263,7 +264,7 @@ def main():
         parser.error("Select either signed installation or isolated producer diagnostics")
     if args.spool_transport and not args.install:
         parser.error("Spool transport needs a registered signed host")
-    if (args.lifecycle or args.fault_recovery) and not (args.install and args.profiles):
+    if (args.lifecycle or args.fault_recovery or args.large_handoff) and not (args.install and args.profiles):
         parser.error("Signed update exercises need installed host ingress and profiles")
     root = Path.cwd()
     if run("git", "rev-parse", "HEAD").strip() != args.revision:
@@ -339,9 +340,13 @@ def main():
                 from hosted_install_repair import verify_repair
                 verify_repair(args.output, installed)
             exercise_profiles(saturn, args.output, installed)
-            if args.lifecycle:
+            large_sample = None
+            if args.large_handoff:
+                from hosted_large_handoff import seed_large_handoff
+                large_sample = seed_large_handoff(args.output, installed)
+            if args.lifecycle or args.large_handoff:
                 from hosted_update_fixture import exercise_signed_update
-                exercise_signed_update(args.stage, args.output, installed, installer, helpers, wyvern)
+                exercise_signed_update(args.stage, args.output, installed, installer, helpers, wyvern, large_sample=large_sample)
             if args.fault_recovery:
                 from hosted_fault_recovery import exercise_fault_recovery
                 exercise_fault_recovery(args.stage, args.output, installed, installer, helpers, wyvern)
