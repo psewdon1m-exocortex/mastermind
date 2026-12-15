@@ -44,7 +44,7 @@ def exercise_edge(stage, output, installed):
         run("docker", "cp", str(path), f"{HOST}:{TLS_ROOT}/{path.name}")
     run("docker", "cp", str(configuration), f"{HOST}:/etc/nginx/conf.d/{configuration.name}")
     run("docker", "exec", HOST, "cp", HOST_ROOT + "/packaging/nginx/mastermind-http.conf",
-        "/etc/nginx/conf.d/mastermind-http.conf")
+        "/etc/nginx/conf.d/00-mastermind-http.conf")
     run("docker", "exec", HOST, "nginx", "-t")
     run("docker", "exec", HOST, "systemctl", "reload", "nginx")
 
