@@ -47,12 +47,16 @@ jobs:
           set -e
           if (( status )); then
             [[ "$metadata" =~ ^HTTP/[^[:space:]]+[[:space:]]404[[:space:]] ]]
-            seed=$(mktemp -d "$work/seed.XXXXXXXX")
+            seed=$(mktemp -d "$RUNNER_TEMP/qualification-seed.XXXXXXXX")
             printf 'FROM scratch\nLABEL org.opencontainers.image.source=https://github.com/psewdon1m-exocortex/mastermind\n' > "$seed/Dockerfile"
             docker build --platform linux/amd64 -t "$PACKAGE:initial-private-package" "$seed"
             docker push "$PACKAGE:initial-private-package"
           fi
-          [[ $(gh api "$METADATA" --jq .visibility) == private ]]
+          for retry in 1 2 3 4 5; do
+            visibility=$(gh api "$METADATA" --jq .visibility) && break
+            sleep 3
+          done
+          [[ "$visibility" == private ]]
           printf 'PASS repository Actions token can use the private qualification package\n'
       - name: Retrieve the encrypted draft asset for exact main
         if: ${{ !inputs.verify_access_only }}
