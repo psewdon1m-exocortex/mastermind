@@ -357,6 +357,46 @@ daemon.write_text(json.dumps(config) + '\n')
     run("docker", "exec", HOST, "systemctl", "restart", "dnsmasq", "docker")
     run("docker", "exec", HOST, "sh", "-ec", "if ! command -v visudo >/dev/null; then "
         "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo; fi", timeout=180)
+
+    marker = "def validate_host_binding("
+    if output is not None and marker in Path("packaging/install.py").read_text(encoding="utf-8"):
+        port = json.loads(run("docker", "exec", HOST, "python3", "-c", r"""
+import hashlib
+import json
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+assert socket.gethostname() == 'mastermind-qualification-host'
+root = Path('/opt/exocortex/mastermind')
+manifest = root / 'mastermind-release.json'
+assert hashlib.sha256(manifest.read_bytes()).hexdigest() == sys.argv[1]
+installation = root / 'installation.json'
+env_file = root / '.env'
+secret = root / 'secrets/core/kernel_token'
+before = installation.read_bytes(), env_file.read_bytes()
+assert json.loads(before[0])['state'] == 'PREPARED' and not secret.exists()
+def owned_containers():
+    return subprocess.check_output(
+        ['docker', 'ps', '--all', '--quiet', '--filter', 'label=com.docker.compose.project=mastermind'],
+        timeout=10,
+    )
+assert not owned_containers()
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+    listener.bind(('127.0.0.1', 18390))
+    listener.listen()
+    attempt = subprocess.run(['mastermind-install', 'install'], capture_output=True, text=True, timeout=30)
+    if attempt.returncode != 1 or 'Host port 127.0.0.1:18390 is already in use' not in attempt.stderr + attempt.stdout:
+        raise ValueError('Signed installer did not reject the fixture port collision')
+assert before == (installation.read_bytes(), env_file.read_bytes())
+assert not secret.exists() and not owned_containers()
+print(json.dumps({'status': 'PASS', 'owner': 'separate disposable host listener',
+                  'address': '127.0.0.1:18390', 'credential_write': False, 'containers_created': 0}))
+""", prepared["manifest_sha256"], timeout=50))
+        port.update(revision=prepared["revision"], manifest_sha256=prepared["manifest_sha256"],
+                    components=prepared["components"])
+        (output / "install-port-preflight.json").write_text(json.dumps(port, indent=2) + "\n", encoding="utf-8")
     try:
         run("docker", "exec", HOST, "mastermind-install", "install", timeout=800)
     except subprocess.CalledProcessError:
