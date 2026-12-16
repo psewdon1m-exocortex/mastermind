@@ -90,8 +90,9 @@ jobs:
         run: |
           docker run --rm --network none --read-only --cap-drop ALL \
             --mount "type=bind,source=$RUNNER_TEMP/mastermind-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT,target=/release,readonly" \
+            --mount "type=bind,source=$PWD/.gitleaks.toml,target=/gitleaks.toml,readonly" \
             ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            dir /release --redact --no-banner
+            dir /release --config /gitleaks.toml --redact --no-banner
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: unsigned-${{ github.sha }}
@@ -153,8 +154,9 @@ jobs:
             --tag "$RELEASE_TAG" --repository "$RELEASE_REPOSITORY"
           docker run --rm --network none --read-only --cap-drop ALL \
             --mount "type=bind,source=$PWD/.local/release,target=/release,readonly" \
+            --mount "type=bind,source=$PWD/.gitleaks.toml,target=/gitleaks.toml,readonly" \
             ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            dir /release --redact --no-banner
+            dir /release --config /gitleaks.toml --redact --no-banner
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: signed-${{ github.sha }}

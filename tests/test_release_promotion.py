@@ -469,6 +469,9 @@ def test_release_workflow_has_no_plain_tag_or_preflight_signing_permissions():
     assert "secrets." not in json.dumps(jobs["publish"])
     assert jobs["sign"]["permissions"]["contents"] == "read"
     assert jobs["publish"]["permissions"]["contents"] == "write"
+    for job in ("preflight", "sign"):
+        scans = [step["run"] for step in jobs[job]["steps"] if "gitleaks@" in step.get("run", "")]
+        assert len(scans) == 1 and 'dir /release --config /gitleaks.toml --redact' in scans[0]
     locks = json.loads((ROOT / ".github/actions.lock.json").read_text())
     for job in jobs.values():
         for step in job["steps"]:

@@ -11,3 +11,12 @@ targetRules = ["generic-api-key"]
 paths = ['''(?:^|/)(?:mastermind_service_requirements_final|requirements|\.?docs/history/design/requirements-2026-09)\.md$''']
 regexTarget = "secret"
 regexes = ['''^revoke/repair/idempotency$''']
+
+# build_release.py computes this public file digest from the bundled API guide.
+[[allowlists]]
+description = "Verified Mastermind API guide digest in the release inventory"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''(?:^|/)mastermind-release\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"\.docs/api\.md": "4a9aa1e73991af34bca3033da5dc84978224c5d74ab24d7d1ac215c8b6622ce1",?\s*$''']
