@@ -9,7 +9,7 @@ on:
         type: string
       manifest_sha256:
         description: SHA-256 of the assembled unsigned release manifest
-        required: true
+        required: false
         type: string
       update_followup:
         description: Repeat update and recovery after this exact manifest already passed spool and scheduled Backup
@@ -37,6 +37,7 @@ jobs:
     env:
       SOURCE_REVISION: ${{ inputs.revision }}
       EXPECTED_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+      PRELIMINARY_MIRROR: ${{ inputs.mirror_only && inputs.manifest_sha256 == '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -50,13 +51,15 @@ jobs:
           node-version: '24.14.0'
       - name: Separate the trusted probe code from the exact release checkout
         run: |
-          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ && "$EXPECTED_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$PRELIMINARY_MIRROR" == 'true' || "$EXPECTED_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
           git merge-base --is-ancestor "$SOURCE_REVISION" origin/main
           mkdir "$RUNNER_TEMP/hosted-exact"
           cp scripts/integration/*.py "$RUNNER_TEMP/hosted-exact/"
           git checkout --detach "$SOURCE_REVISION"
           test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
       - name: Resolve the successful candidate tag workflow
+        if: env.PRELIMINARY_MIRROR != 'true'
         id: build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,12 +68,14 @@ jobs:
           python scripts/release_images.py resolve --revision "$SOURCE_REVISION" \
             --tag "mastermind-v$version" --repository "$GITHUB_REPOSITORY"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: env.PRELIMINARY_MIRROR != 'true'
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.build.outputs.run }}
           name: registry-${{ steps.build.outputs.attempt }}
           path: .local/hosted-registry
       - name: Resolve the tested artifacts from the registry receipt
+        if: env.PRELIMINARY_MIRROR != 'true'
         id: evidence
         run: |
           python - <<'PY'
@@ -83,6 +88,7 @@ jobs:
               output.write(f'id={value}\n')
           PY
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: env.PRELIMINARY_MIRROR != 'true'
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.build.outputs.run }}
@@ -100,6 +106,9 @@ jobs:
           python scripts/fetch_curator_model.py
           cp scripts/probe_host_native.cjs .local/hosted-probe-native.cjs
           cp scripts/probe_host_enrollment.cjs .local/hosted-probe-enrollment.cjs
+      - name: Verify locally built candidate images for the preliminary Saturn probe
+        if: env.PRELIMINARY_MIRROR == 'true'
+        run: python scripts/ci.py --images --component-inputs .local/verify-components
       - name: Exercise the exact release manifest on a fresh signed Servitor host
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,8 +126,12 @@ jobs:
           elif [[ "$UPDATE_FOLLOWUP" != 'true' ]]; then
             options+=(--scheduled-pipelines --spool-transport)
           fi
+          registry=()
+          if [[ "$PRELIMINARY_MIRROR" != 'true' ]]; then
+            registry=(--registry-receipt .local/hosted-registry/registry.json --manifest-sha256 "$EXPECTED_MANIFEST_SHA256")
+          fi
           python "$RUNNER_TEMP/hosted-exact/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
-            --registry-receipt .local/hosted-registry/registry.json --manifest-sha256 "$EXPECTED_MANIFEST_SHA256" \
+            "${registry[@]}" \
             --stage "$RUNNER_TEMP/exact-signed-host" --output artifacts/hosted-bootstrap \
             "${options[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
