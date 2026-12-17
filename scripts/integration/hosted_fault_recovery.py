@@ -6,6 +6,7 @@ from pathlib import Path
 
 from hosted_signed_bootstrap import FIXTURE_ORIGIN, HOST, HOST_ROOT, PROJECT, digest, run
 from hosted_update_discovery import configure_discovery
+from hosted_update_fixture import verify_fixture_preparation
 
 
 def exercise_fault_recovery(stage, output, installed, installer, helpers, wyvern):
@@ -26,6 +27,7 @@ def exercise_fault_recovery(stage, output, installed, installer, helpers, wyvern
     channel = stage / "fault-release-discovery"
     channel.mkdir(mode=0o700)
     configure_discovery(channel, installed, [version, target])
+    verify_fixture_preparation(output, target, digest(fault_manifest))
     probe = FIXTURE_ORIGIN + "/interrupt_host_update.py"
     run("docker", "cp", "scripts/integration/interrupt_host_update.py", f"{HOST}:{probe}")
     with (

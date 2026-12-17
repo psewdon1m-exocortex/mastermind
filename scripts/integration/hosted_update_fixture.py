@@ -4,8 +4,16 @@ import json
 import sys
 from pathlib import Path
 
-from hosted_signed_bootstrap import HOST, HOST_ROOT, run
+from hosted_signed_bootstrap import FIXTURE_ORIGIN, HOST, HOST_ROOT, run
 from hosted_update_discovery import configure_discovery
+
+
+def verify_fixture_preparation(output, version, manifest_sha256):
+    script = Path(__file__).with_name("probe_host_update_preparation.py")
+    remote = FIXTURE_ORIGIN + "/probe_host_update_preparation.py"
+    run("docker", "cp", str(script), f"{HOST}:{remote}")
+    log = run("docker", "exec", HOST, "python3", remote, version, manifest_sha256, timeout=520)
+    (output / f"preparation-{version}.log").write_text(log, encoding="utf-8")
 
 
 def verify_update_receipt(path, expected_version, previous_version, expected_sha):
@@ -36,6 +44,7 @@ def exercise_signed_update(stage, output, installed, installer, helpers, wyvern,
     configured = configure_discovery(stage, installed, [version, target])
     if configured != ["mastermind-v" + version, "mastermind-v" + target]:
         raise ValueError("Unexpected signed update discovery inventory")
+    verify_fixture_preparation(output, target, target_sha)
     (output / "group-update.log").write_text(run("node", "scripts/probe_host_update.cjs", target, timeout=1250), encoding="utf-8")
     updated = verify_update_receipt(Path(f"artifacts/host-update-{target}.json"), target, version, target_sha)
     if large_sample is not None:
