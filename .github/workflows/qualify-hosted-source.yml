@@ -14,12 +14,20 @@ on:
         description: Repeat update and recovery after this exact manifest already passed spool and scheduled Backup
         default: false
         type: boolean
+      mirror_only:
+        description: Verify the exact signed Core and Backup transfer in real Saturn before the full host profiles
+        default: false
+        type: boolean
+      oldest_supported:
+        description: Upgrade the oldest stable Mastermind with a preserved Vault using the two exact published and candidate bundles
+        default: false
+        type: boolean
 permissions:
   contents: read
   actions: read
   attestations: read
 concurrency:
-  group: mastermind-exact-signed-host-${{ inputs.revision }}
+  group: mastermind-exact-signed-host-${{ inputs.revision }}-${{ inputs.mirror_only }}-${{ inputs.oldest_supported }}
   cancel-in-progress: false
 jobs:
   signed-host:
@@ -97,9 +105,15 @@ jobs:
           HOSTED_BUILD_RUN: ${{ steps.build.outputs.run }}
           HOSTED_BUILD_ATTEMPT: ${{ steps.build.outputs.attempt }}
           UPDATE_FOLLOWUP: ${{ inputs.update_followup }}
+          MIRROR_ONLY: ${{ inputs.mirror_only }}
+          OLDEST_SUPPORTED: ${{ inputs.oldest_supported }}
         run: |
           options=(--install --profiles --lifecycle --fault-recovery --large-handoff)
-          if [[ "$UPDATE_FOLLOWUP" != 'true' ]]; then
+          if [[ "$OLDEST_SUPPORTED" == 'true' ]]; then
+            options=(--install --profiles --oldest-supported)
+          elif [[ "$MIRROR_ONLY" == 'true' ]]; then
+            options=(--install --profiles --scheduled-pipelines)
+          elif [[ "$UPDATE_FOLLOWUP" != 'true' ]]; then
             options+=(--scheduled-pipelines --spool-transport)
           fi
           python "$RUNNER_TEMP/hosted-exact/hosted_signed_bootstrap.py" --revision "$SOURCE_REVISION" \
@@ -109,7 +123,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: exact-host-${{ inputs.revision }}-${{ github.run_attempt }}
+          name: exact-host-${{ inputs.revision }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             artifacts/hosted-bootstrap/
             artifacts/candidate-*.log

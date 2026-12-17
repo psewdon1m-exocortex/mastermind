@@ -160,7 +160,7 @@ def create_sandbox(compose):
     raise ValueError("The nested Docker engine did not become ready")
 
 
-def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output, *, exact=None):
+def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output, *, exact=None, oldest=None):
     from hosted_update_discovery import API_LOCATION, PEER, await_catalog
 
     fixture = root / ".local" / "host-fixture"
@@ -180,6 +180,15 @@ def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output
         from hosted_exact_bundle import stage_exact
 
         stage_exact(root, registry, expected, revision, version, installer, helpers, wyvern, fixture, stage, output)
+    servitor_version = pin(root, "servitor.version")
+    if oldest:
+        from hosted_oldest_supported import stage_previous
+
+        previous_dir = stage_previous(oldest, fixture)
+        previous = json.loads((previous_dir / "mastermind-release.json").read_bytes())
+        version = previous["version"]
+        revision = previous["mastermind"]["source_sha"]
+        servitor_version = previous["mastermind"]["dependencies"]["servitor"]
     local = fixture / ("release-" + version) / "mastermind-release.json"
     manifest = json.loads(local.read_bytes())
     staged = {"schema": "mastermind.hosted-signed-fixture.v1", "revision": revision, "state": "STAGED",
@@ -227,13 +236,13 @@ def bootstrap(root, revision, version, installer, helpers, wyvern, stage, output
     remote = json.loads(run("docker", "exec", HOST, "cat", HOST_ROOT + "/mastermind-release.json"))
     if (installation["state"] != "PREPARED" or remote != manifest
             or remote["mastermind"]["source_sha"] != revision
-            or remote["mastermind"]["dependencies"]["servitor"] != pin(root, "servitor.version")):
+            or remote["mastermind"]["dependencies"]["servitor"] != servitor_version):
         raise ValueError("The signed bootstrap did not prepare the exact verified candidate")
     if run("docker", "exec", HOST, "docker", "ps", "-aq").strip():
         raise ValueError("The prepare phase started application containers")
     result = {"schema": "mastermind.hosted-bootstrap.v1", "status": "PASS", "state": installation["state"],
               "revision": revision, "version": version, "manifest_sha256": digest(local),
-              "components": remote["mastermind"]["components"], "servitor": pin(root, "servitor.version")}
+              "components": remote["mastermind"]["components"], "servitor": servitor_version}
     return result
 
 
@@ -504,6 +513,7 @@ def main():
     parser.add_argument("--scheduled-pipelines", action="store_true", help="Verify scheduled archive and mirror receipts and scoped Saturn reading")
     parser.add_argument("--registry-receipt", type=Path)
     parser.add_argument("--manifest-sha256")
+    parser.add_argument("--oldest-supported", action="store_true")
     args = parser.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("The hosted bootstrap probe requires a disposable GitHub-hosted runner")
@@ -516,6 +526,8 @@ def main():
     if bool(args.registry_receipt) != bool(args.manifest_sha256) or (
             args.registry_receipt and (args.producers_only or not re.fullmatch(r"[a-f0-9]{64}", args.manifest_sha256))):
         parser.error("Exact image qualification requires a registry receipt and canonical manifest SHA-256")
+    if args.oldest_supported and not (args.install and args.profiles and args.registry_receipt):
+        parser.error("The oldest supported release test requires both exact release bundles and installed host ingress")
     root = Path.cwd()
     if run("git", "rev-parse", "HEAD").strip() != args.revision:
         parser.error("The test source differs from the requested revision")
@@ -532,6 +544,11 @@ def main():
     if args.profiles:
         from hosted_saturn_release import stage_saturn
         saturn_release = stage_saturn(root, args.stage / "saturn")
+    oldest = None
+    if args.oldest_supported:
+        from hosted_oldest_supported import fetch_previous
+
+        oldest = fetch_previous(args.stage)
     os.environ.pop("GH_TOKEN", None)
     if args.producers_only:
         from hosted_install_producers import checked, launch_producers
@@ -563,7 +580,8 @@ def main():
         "filesystem": filesystem, "free_bytes": free_bytes,
     }) + "\n", encoding="utf-8")
     exact = (args.registry_receipt, args.manifest_sha256) if args.registry_receipt else None
-    result = bootstrap(root, args.revision, version, installer, helpers, wyvern, args.stage, args.output, exact=exact)
+    result = bootstrap(root, args.revision, version, installer, helpers, wyvern, args.stage, args.output,
+                       exact=exact, oldest=oldest)
     (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result), flush=True)
     if manifests:
@@ -587,6 +605,12 @@ def main():
             from hosted_installed_edge import exercise_edge
             from hosted_saturn_fixture import exercise_profiles
             exercise_edge(args.stage, args.output, installed)
+            if oldest:
+                from hosted_oldest_supported import exercise_oldest_upgrade
+
+                exercise_profiles(saturn, args.output, installed)
+                exercise_oldest_upgrade(args, installed, version, helpers)
+                return
             if args.lifecycle:
                 from hosted_install_repair import verify_repair
                 verify_repair(args.output, installed)

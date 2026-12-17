@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import socket
 import stat
 import subprocess
@@ -63,6 +64,29 @@ def decode(response, expected):
     if status != expected:
         raise ValueError(f"Core contract returned HTTP {status}, expected {expected}")
     return json.loads(body)
+
+
+def verify_encrypted_mirror():
+    token = (ROOT / "secrets/core/neptune_export_token").read_text(encoding="utf-8").strip()
+    headers = {"Authorization": f"Bearer {token}", "X-Neptune-Purpose": "mirror"}
+    route = "/api/internal/neptune/mirror"
+    status, _, body = core("POST", route, headers=headers)
+    if status != 426 or json.loads(body)["error"]["code"] != "MIRROR_ENCRYPTION_REQUIRED":
+        raise ValueError("The mirror route accepted a client that did not negotiate encryption")
+
+    connection = http.client.HTTPConnection("127.0.0.1", 18390, timeout=180)
+    try:
+        protocol = "aes-gcm-hkdf-v1"
+        connection.request("POST", route, headers={**headers,
+            "X-Mastermind-Mirror-Encryption": protocol, "X-Mastermind-Mirror-Nonce": secrets.token_hex(16)})
+        response = connection.getresponse()
+        if (response.status != 200 or response.getheader("X-Mastermind-Mirror-Encryption") != protocol
+                or response.getheader("Content-Type") != "application/vnd.exocortex.mastermind-mirror"
+                or response.read(1) != b"\x28"):
+            raise ValueError("Mastermind did not return the negotiated encrypted mirror framing")
+    finally:
+        connection.close()
+    return {"protocol": protocol, "downgrade_status": status}
 
 
 def owner_session():
@@ -159,6 +183,7 @@ def main(manifest_sha256, large_sha256=None):
     assert project["enabled"] and project["mirror"]["enabled"] and project["interval_hours"] == 1
     assert project["mirror"]["interval_minutes"] == 60 and not project["policy_paused"]
     generation = before["generation"]
+    mirror_transfer = verify_encrypted_mirror()
     receipts = {}
     for pipeline in ("archive", "mirror"):
         qualify_due(pipeline, revision)
@@ -185,7 +210,7 @@ def main(manifest_sha256, large_sha256=None):
     assert core("GET", target)[0] == 401
     proof = {"status": "PASS", "fixture": "controlled due timestamps in the disposable worker",
              "policy_revision": revision, "receipts": receipts, "reader_sha256": hashlib.sha256(body).hexdigest(),
-             "range_status": status, "anonymous_status": 401}
+             "range_status": status, "anonymous_status": 401, "mirror_transfer": mirror_transfer}
     if large_sha256 is not None:
         if not any(item["path"] == LARGE_BASENAME and item["type"] == "file" and item["size_bytes"] == LARGE_BYTES
                    for item in listing["entries"]):
