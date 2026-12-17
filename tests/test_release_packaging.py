@@ -28,6 +28,7 @@ def module(name, relative):
 
 @pytest.fixture
 def release_tools():
+    module("vault_unlock", "packaging/vault_unlock.py")
     return module("release_verify", "packaging/release_verify.py"), module("mastermind_installer", "packaging/install.py"), \
         module("mastermind_release_builder", "scripts/build_release.py")
 
