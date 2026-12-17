@@ -8,10 +8,10 @@
       "manifest_sha256": "5f411b3b5349fb142d19ca3e59e2770ba630938a2f8ae9034c6cbf1caf4eb45f"
     },
     "volt": {
-      "version": "0.2.19",
-      "tag": "volt-v0.2.19",
-      "revision": "e919d562cd33ba35d50cecf2b5bc670d243add5c",
-      "manifest_sha256": "a545f83895b487a9b1330cb4255e76c5f9b6446fb77cbc2f79e77a5c99c024bd"
+      "version": "0.2.20",
+      "tag": "volt-v0.2.20",
+      "revision": "1b8e7ad6b4f40e1c7b6be388a5cf410c870f2570",
+      "manifest_sha256": "2485db8eb1fd7f1fe13440332742d2b7bbd3a68e29d2375fdb0e333ce3981715"
     },
     "saturn": {
       "version": "0.2.23",
