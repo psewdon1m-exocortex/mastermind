@@ -1,4 +1,5 @@
 name: Qualify the exact Mastermind release group on a disposable host
+run-name: ${{ inputs.oldest_supported && 'Supported upgrade' || inputs.mirror_only && 'Encrypted mirror' || 'Full release profiles' }} · ${{ inputs.revision }}
 on:
   workflow_dispatch:
     inputs:
