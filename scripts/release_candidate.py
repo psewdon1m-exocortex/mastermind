@@ -17,6 +17,7 @@ from image_candidate import DIGEST, index_entries
 from known_problems_gate import evidence_file, policy_catalog, read_json, require
 from known_problems_gate import verify as known_verify
 from pre_push import verify as push_verify
+from supply_chain import vulnerability_summary
 from validate_repository import versions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -179,6 +180,11 @@ def validate_supply_chain(security, security_path, candidate, identities):
         for suffix in (".syft.json", ".cdx.json", ".vulnerabilities.json"):
             path = evidence_file(candidate, (security_path.parent / (component + suffix)).relative_to(candidate).as_posix())
             require(digest(path) == report.get("files", {}).get(suffix), "Security report changed")
+            if suffix == ".vulnerabilities.json" and "vendor_fixed" in report:
+                raw = json.loads(path.read_bytes())
+                counts, fixes = vulnerability_summary(raw)
+                require(counts == report["severities"] and fixes == report["vendor_fixed"],
+                        "Vendor-fixed findings differ from the raw scanner report and Canonical advisory")
 
 
 def validate_results(record, candidate, revision, manifest_digest, components, *, first_stable=False):

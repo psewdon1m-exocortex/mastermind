@@ -9,11 +9,44 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import unquote
 
 from docker_paths import bind_path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = "mastermind-security-tools:qualification"
+SHADOW_CVE = "CVE-2026-150246"
+SHADOW_NOTICE = "https://ubuntu.com/security/notices/USN-9867-1"
+SHADOW_VEX = ROOT / ".release/advisories/CVE-2026-150246.openvex.json"
+SHADOW_VEX_SHA256 = "68bd23d1516b8dfb070c924523a760368d1dcf3651f39edb8446d4e1c6a61e44"
+
+
+def vulnerability_summary(findings):
+    """Resolve the stale Ubuntu match only for the exact Canonical-fixed binaries."""
+    raw = SHADOW_VEX.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != SHADOW_VEX_SHA256:
+        raise ValueError("Canonical shadow advisory bytes differ from the reviewed revision")
+    fixed = {product["@id"] for statement in json.loads(raw)["statements"]
+             if statement["status"] == "fixed" and statement["vulnerability"]["name"] == SHADOW_CVE
+             for product in statement["products"]}
+    counts, vendor_fixed = collections.Counter(), []
+    for match in findings["matches"]:
+        vulnerability, artifact = match["vulnerability"], match["artifact"]
+        name, version = artifact["name"], artifact["version"]
+        binary = f"pkg:deb/ubuntu/{name}@{version}?arch=amd64"
+        product = binary + "&distro=noble"
+        detected = binary + "&distro=ubuntu-24.04&upstream=shadow"
+        details = match.get("matchDetails", [])
+        if (vulnerability["id"] == SHADOW_CVE and name in {"login", "passwd"} and artifact["type"] == "deb"
+                and vulnerability.get("namespace") == "ubuntu:distro:ubuntu:24.04"
+                and vulnerability.get("fix") == {"versions": [], "state": "not-fixed"}
+                and unquote(artifact.get("purl", "")) == detected and product in fixed and details
+                and all(detail["found"].get("versionConstraint") == "none (unknown)" for detail in details)):
+            vendor_fixed.append({"id": SHADOW_CVE, "product": product, "notice": SHADOW_NOTICE,
+                                 "openvex_sha256": SHADOW_VEX_SHA256})
+        else:
+            counts[vulnerability["severity"]] += 1
+    return dict(counts), vendor_fixed
 
 
 def main():
@@ -90,11 +123,13 @@ def main():
             run("vulnerabilities-" + name, [*isolated, "grype", "sbom:/output/" + name + ".syft.json",
                 "-o", "json", "--file", "/output/" + name + ".vulnerabilities.json"])
             findings = json.loads((output / (name + ".vulnerabilities.json")).read_text("utf-8"))
-            counts = collections.Counter(item["vulnerability"]["severity"] for item in findings.get("matches", []))
-            result["reports"][name] = {"image_id": identity, "severities": dict(counts),
+            counts, vendor_fixed = vulnerability_summary(findings)
+            result["reports"][name] = {"image_id": identity, "severities": counts, "vendor_fixed": vendor_fixed,
                 "files": {suffix: hashlib.sha256((output / (name + suffix)).read_bytes()).hexdigest()
                           for suffix in (".syft.json", ".cdx.json", ".vulnerabilities.json")}}
-            print(name + " vulnerability counts: " + json.dumps(counts), flush=True)
+            print(name + " unresolved vulnerability counts: " + json.dumps(counts), flush=True)
+            for fixed in vendor_fixed:
+                print(f"{name} vendor-fixed: {fixed['product']} ({fixed['notice']})", flush=True)
         result["status"] = "REVIEW_REQUIRED" if any(item["severities"].get(level, 0) for item in result["reports"].values() for level in ("Critical", "High")) else "PASS"
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         result.update(status="FAIL", reason=str(error))
