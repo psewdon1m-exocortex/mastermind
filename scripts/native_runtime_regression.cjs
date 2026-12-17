@@ -32,7 +32,7 @@ async function trustPromptVisible(page) {
       }
       return dark > width * height / 20;
     };
-    return [[465,370],[984,550],[790,598],[780,618]].every(([x,y]) => gray(x,y) >= 242)
+    return [[465,370],[984,550],[790,598],[791,611]].every(([x,y]) => gray(x,y) >= 242)
       && gray(430,370) < 242 && gray(1010,550) < 242
       && hasText(457,377,350,23) && hasText(788,600,184,15);
   }, screenshot.toString('base64'));
