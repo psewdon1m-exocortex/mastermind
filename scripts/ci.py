@@ -155,7 +155,9 @@ def main():
                         "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--memory", "2g", "--cpus", "2",
                         "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m,mode=1777", "--mount", "type=bind,source=" + bind_path(source) + ",target=/suite,readonly",
                         "--mount", "type=volume,source=" + volume + ",target=/verification"]
-            run("linux-tests", [*isolated, "--entrypoint", "python", images["worker"], "-m", "pytest", "/suite/tests", "-q",
+            scheme_bundle = "type=bind,source=" + bind_path(source / "vendor/forge-scheme") + ",target=/app/vendor/forge-scheme,readonly"
+            run("linux-tests", [*isolated, "--mount", scheme_bundle, "--entrypoint", "python",
+                                images["worker"], "-m", "pytest", "/suite/tests", "-q",
                                 "-o", "pythonpath=/app/src", "-p", "no:cacheprovider", "--basetemp=/verification/pytest"], timeout=600)
             run("real-worker-sandbox", [*isolated, "--mount", "type=volume,source=" + volume + ",target=/work,volume-subpath=worker",
                 "--tmpfs", "/run/mastermind:rw,nosuid,nodev,size=1m,mode=1777", "--entrypoint", "python", images["worker"],
