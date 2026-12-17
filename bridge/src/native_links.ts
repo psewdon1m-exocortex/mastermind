@@ -44,10 +44,10 @@ export class NativeLinks extends Component {
 
   onload(){
     // These native internals were qualified on the exact bundled version. Do not guess on upgrades.
-    if(apiVersion!=="1.13.7"||typeof this.cache.resolveLinks!=="function"||
+    if(!["1.13.7", "1.15.1"].includes(apiVersion)||typeof this.cache.resolveLinks!=="function"||
       typeof this.cache.getBacklinksForFile!=="function"||
       typeof (WorkspaceLeaf.prototype as NativeLeaf).openLinkText!=="function"){
-      this.failure="Native reference integration requires qualified Obsidian 1.13.7";
+      this.failure="Native reference integration requires qualified Obsidian 1.13.7 or 1.15.1";
       new Notice(this.failure);return;
     }
     const cache=this.cache,self=this;

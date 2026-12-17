@@ -12,6 +12,7 @@ import {Portable} from "./portable";
 import {installCommands} from "./commands";
 import {NativeLinks} from "./native_links";
 import {installRelatedNotes} from "./related";
+import {installScheme, SchemeView} from "./scheme";
 
 type Ref = {start: number; end: number; kind: string; target: string; display: string; exists: boolean};
 type Suggestion = {name: string; path: string};
@@ -154,7 +155,7 @@ export default class MastermindBridge extends Plugin {
       this.registerEvent(this.app.vault.on("create",remember));
       this.registerEvent(this.app.vault.on("delete",remember));
       this.registerEvent(this.app.vault.on("rename",remember));
-    }else{this.installManagedRename();installCommands(this);}
+    }else{this.installManagedRename();installCommands(this);installScheme(this);}
     this.nativeLinks=this.addChild(new NativeLinks(this));
     installRelatedNotes(this);
     const registerDocument = (doc: Document) => {
@@ -464,6 +465,7 @@ export default class MastermindBridge extends Plugin {
 
   freeze(message: string) {
     this.paused = true;
+    this.app.workspace.iterateAllLeaves(leaf => {if (leaf.view instanceof SchemeView) leaf.view.setPaused(true);});
     for (const doc of this.documents) {
       if (!doc.defaultView || doc.defaultView.closed) {this.documents.delete(doc); continue;}
       let overlay = this.overlays.get(doc);
@@ -474,6 +476,7 @@ export default class MastermindBridge extends Plugin {
 
   unfreeze() {
     this.paused = false;
+    this.app.workspace.iterateAllLeaves(leaf => {if (leaf.view instanceof SchemeView) leaf.view.setPaused(false);});
     this.nativeOperation = undefined;
     for (const overlay of this.overlays.values()) overlay.remove();
     this.overlays.clear();
