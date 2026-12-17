@@ -212,6 +212,15 @@
     {
       "component": "core",
       "method": "GET",
+      "path": "/api/owner/component-updates",
+      "source": "src/mastermind/api.py",
+      "exposure": "canonical_https",
+      "principal": "owner",
+      "indexable": false
+    },
+    {
+      "component": "core",
+      "method": "GET",
       "path": "/api/owner/external",
       "source": "src/mastermind/api.py",
       "exposure": "canonical_https",
@@ -231,6 +240,15 @@
       "component": "core",
       "method": "GET",
       "path": "/api/owner/resources/content",
+      "source": "src/mastermind/api.py",
+      "exposure": "canonical_https",
+      "principal": "owner",
+      "indexable": false
+    },
+    {
+      "component": "core",
+      "method": "GET",
+      "path": "/api/owner/scheme",
       "source": "src/mastermind/api.py",
       "exposure": "canonical_https",
       "principal": "owner",
@@ -330,6 +348,15 @@
       "component": "core",
       "method": "GET",
       "path": "/internal/bridge/resources/content",
+      "source": "src/mastermind/api.py",
+      "exposure": "private_network",
+      "principal": "bridge",
+      "indexable": false
+    },
+    {
+      "component": "core",
+      "method": "GET",
+      "path": "/internal/bridge/scheme/editor",
       "source": "src/mastermind/api.py",
       "exposure": "private_network",
       "principal": "bridge",
@@ -456,6 +483,60 @@
       "component": "core",
       "method": "POST",
       "path": "/api/notes",
+      "source": "src/mastermind/api.py",
+      "exposure": "canonical_https",
+      "principal": "owner",
+      "indexable": false
+    },
+    {
+      "component": "core",
+      "method": "POST",
+      "path": "/api/owner/component-updates/check",
+      "source": "src/mastermind/api.py",
+      "exposure": "canonical_https",
+      "principal": "owner",
+      "indexable": false
+    },
+    {
+      "component": "core",
+      "method": "POST",
+      "path": "/api/owner/component-updates/install",
+      "source": "src/mastermind/api.py",
+      "exposure": "canonical_https",
+      "principal": "owner",
+      "indexable": false
+    },
+    {
+      "component": "core",
+      "method": "POST",
+      "path": "/api/owner/component-updates/{component}/check",
+      "source": "src/mastermind/api.py",
+      "exposure": "canonical_https",
+      "principal": "owner",
+      "indexable": false
+    },
+    {
+      "component": "core",
+      "method": "POST",
+      "path": "/api/owner/scheme/check",
+      "source": "src/mastermind/api.py",
+      "exposure": "canonical_https",
+      "principal": "owner",
+      "indexable": false
+    },
+    {
+      "component": "core",
+      "method": "POST",
+      "path": "/api/owner/scheme/rollback",
+      "source": "src/mastermind/api.py",
+      "exposure": "canonical_https",
+      "principal": "owner",
+      "indexable": false
+    },
+    {
+      "component": "core",
+      "method": "POST",
+      "path": "/api/owner/scheme/update",
       "source": "src/mastermind/api.py",
       "exposure": "canonical_https",
       "principal": "owner",

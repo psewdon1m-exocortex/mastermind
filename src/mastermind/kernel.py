@@ -17,6 +17,7 @@ from .errors import DomainError
 
 REFERENCE = re.compile(r"volt://[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/[1-5]", re.IGNORECASE)
 KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*")
+GITHUB_REPOSITORY = re.compile(r"https://github\.com(?::443)?/([a-z0-9-]+)/([a-z0-9_.-]+)/?", re.IGNORECASE | re.ASCII)
 MAX_RESPONSE = 1024 * 1024
 REGISTER_HTTP_ERRORS = {
     401: ("KERNEL_AUTHENTICATION", "Kernel rejected the service credential. Verify the active machine credential."),
@@ -149,7 +150,7 @@ class Kernel:
                 token = self.token()
                 references = self.validate_snapshot(self._json("GET", "/api/v1/register/snapshot", token, diagnose=diagnose))
                 if any(key not in references for key in keys):
-                    raise DomainError("REGISTER_KEY_MISSING", "A required shell configuration binding is missing.", 503)
+                    raise DomainError("REGISTER_KEY_MISSING", "A required Kernel Register key is missing.", 503)
                 data = self._json("POST", "/api/v1/register/resolve", token, {"keys": keys}, diagnose=diagnose)
                 if not isinstance(data, dict) or data.get("schema") != "exocortex.register.resolution.v1":
                     raise ValueError
@@ -184,6 +185,19 @@ class Kernel:
                                               "Kernel returned an invalid Register response. Check its version and configuration.", 503)
                 self.failure = failure.code
                 raise failure from None
+
+    def github_repository(self, component):
+        key = f"repositories.{component}.url"
+        with self.lock:
+            value = self.resolve([key], fresh=True, diagnose=True)[key]
+            match = GITHUB_REPOSITORY.fullmatch(value) if key in self.public_keys else None
+            if match:
+                owner, name = match.groups()
+                if name.lower().endswith(".git"):
+                    name = name[:-4]
+                if name not in ("", ".", ".."):
+                    return f"{owner}/{name}"
+        raise DomainError("REGISTER_REPOSITORY_INVALID", f"Kernel Register needs a public GitHub repository in {key}.", 503)
 
     def management_url(self, service):
         if service not in ("wyvern", "gryphon"):

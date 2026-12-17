@@ -87,10 +87,13 @@ class OwnerOperations:
                            or record["state"] in {"RUNNING", "RECEIVING"}),
                           key=lambda record: record["created_at"], reverse=True)
 
-    def create(self, kind, size=None):
+    def create(self, kind, size=None, access_key=None):
         self.service.data_ready()
         if kind not in ("backup", "portable", "vault", "logs", *RESTORES):
             raise DomainError("INVALID_OPERATION", "Choose a supported maintenance operation.", 422)
+        if access_key is not None and kind != "vault":
+            raise DomainError("INVALID_OPERATION", "This operation does not accept an Access Key.", 422)
+        password = self.service.auth.prove_vault_export(access_key) if kind == "vault" else None
         if kind in RESTORES and (type(size) is not int or not 0 < size <= self.service.config.max_backup_bytes):
             raise DomainError("SIZE_LIMIT", "Choose a recovery ZIP of at most 8 GiB.", 413)
         with self.lock:
@@ -109,20 +112,21 @@ class OwnerOperations:
                           "expires_at": now+15*60, "progress": 0, **({"size": size} if kind in RESTORES else {})}
                 self.save(record)
             if kind not in RESTORES:
-                self.launch(record)
+                self.launch(record, password=password)
             return self.public(record)
 
-    def launch(self, record, action=None):
+    def launch(self, record, action=None, *, password=None):
         with self.lock:
             if self.busy or self.stopping:
                 raise DomainError("OPERATION_BUSY", "Another maintenance operation is running.", 429)
             self.busy = record["id"]
-            self.save(record, state="RUNNING", stage=action or "PREPARING")
-            self.thread = threading.Thread(target=self.run, args=(record, action), name="mastermind-owner-operation", daemon=True)
+            self.save(record, state="RUNNING", stage=action or "PREPARING", error=None)
+            self.thread = threading.Thread(target=self.run, args=(record, action, password), name="mastermind-owner-operation", daemon=True)
             self.thread.start()
 
-    def run(self, record, action):
+    def run(self, record, action, password=None):
         folder = self.directory / record["id"]
+        outcome = {"state": "INTERRUPTED", "stage": "INTERRUPTED", "error": "OPERATION_INTERRUPTED"}
         try:
             if record["kind"] in ("backup", "portable"):
                 artifact = self.service.exports.prepare("archive" if record["kind"] == "backup" else "portable")
@@ -138,41 +142,52 @@ class OwnerOperations:
                 finally:
                     self.service.exports.release(artifact["snapshot_id"])
                 filename = "mastermind-" + ("backup-" if record["kind"] == "backup" else "vault-") + record["id"][:8]+".zip"
-                self.save(record, state="COMPLETED", stage="READY_TO_DOWNLOAD", size=size, sha256=digest,
-                          filename=filename, progress=100)
+                outcome = dict(state="COMPLETED", stage="READY_TO_DOWNLOAD", size=size, sha256=digest,
+                               filename=filename, progress=100)
             elif record["kind"] == "vault":
-                artifact = self.service.restore.vault_archive.create(folder / "download.zip")
-                self.save(record, state="COMPLETED", stage="READY_TO_DOWNLOAD", progress=100, **artifact,
-                          filename="vault.zip")
+                artifact = self.service.restore.vault_archive.create(folder / "download.zip", password)
+                outcome = dict(state="COMPLETED", stage="READY_TO_DOWNLOAD", progress=100, **artifact,
+                               filename="vault.zip")
             elif record["kind"] == "logs":
                 self.service.audit.export(folder / "download.zip")
-                self.save(record, state="COMPLETED", stage="READY_TO_DOWNLOAD", progress=100,
-                          size=(folder / "download.zip").stat().st_size, sha256=sha_file(folder / "download.zip"),
-                          filename="mastermind-logs-"+time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())+".zip")
+                outcome = dict(state="COMPLETED", stage="READY_TO_DOWNLOAD", progress=100,
+                               size=(folder / "download.zip").stat().st_size, sha256=sha_file(folder / "download.zip"),
+                               filename="mastermind-logs-"+time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())+".zip")
             elif action == "INSPECTING":
-                inspector = self.service.restore.vault_archive if record["kind"] == "vault_restore" else self.service.backup
-                inspection = inspector.inspect(folder / "upload.zip")
-                self.save(record, state="AWAITING_CONFIRMATION", stage="INSPECTED", inspection=inspection, progress=50)
+                source = folder / "upload.zip"
+                inspection = (self.service.restore.vault_archive.inspect(source, password) if record["kind"] == "vault_restore"
+                              else self.service.backup.inspect(source))
+                outcome = dict(state="AWAITING_CONFIRMATION", stage="INSPECTED", inspection=inspection, progress=50)
             elif action == "RESTORING":
                 if sha_file(folder / "upload.zip") != record["sha256"]:
                     raise DomainError("RESTORE_INTEGRITY", "The inspected archive changed.", 409)
-                result = self.service.restore.apply(folder / "upload.zip", vault_only=record["kind"] == "vault_restore")
-                self.save(record, state="COMPLETED", stage="RESTORED", result=result, progress=100)
+                result = self.service.restore.apply(folder / "upload.zip", vault_only=record["kind"] == "vault_restore",
+                                                    password=password)
+                outcome = dict(state="COMPLETED", stage="RESTORED", result=result, progress=100)
         except Exception as error:  # noqa: BLE001 - persist a sanitized terminal result from the job boundary
             code = error.code if isinstance(error, DomainError) else "OPERATION_FAILED"
-            self.save(record, state="FAILED", stage="FAILED", error=code)
+            if code in {"VAULT_ZIP_PASSWORD_REQUIRED", "VAULT_ZIP_PASSWORD_INVALID"} and action == "INSPECTING":
+                outcome = dict(state="UPLOADED", stage="READY_TO_INSPECT", error=code)
+            elif code in {"VAULT_ZIP_PASSWORD_REQUIRED", "VAULT_ZIP_PASSWORD_INVALID"} and action == "RESTORING":
+                outcome = dict(state="AWAITING_CONFIRMATION", stage="INSPECTED", error=code)
+            else:
+                outcome = dict(state="FAILED", stage="FAILED", error=code)
         finally:
-            if record["state"] in {"FAILED", "INTERRUPTED"} or record["kind"] in RESTORES and record["state"] == "COMPLETED":
-                for name in ("download.zip", "upload.zip"):
-                    (folder / name).unlink(missing_ok=True)
             try:
-                self.service.audit.emit("owner."+record["kind"], actor="owner", target=record["id"],
-                                        outcome="error" if record["state"] == "FAILED" else "success",
-                                        context={"stage": record["stage"], **({"code": record["error"]} if record.get("error") else {})})
-            except Exception:  # noqa: BLE001 - audit failure cannot turn a committed restore into a failed restore
-                self.service.operation_audit_failure = "AUDIT_UNAVAILABLE"
-            with self.lock:
-                self.busy = None
+                if outcome["state"] in {"FAILED", "INTERRUPTED"} or record["kind"] in RESTORES and outcome["state"] == "COMPLETED":
+                    for name in ("download.zip", "upload.zip"):
+                        (folder / name).unlink(missing_ok=True)
+                try:
+                    error = outcome.get("error")
+                    self.service.audit.emit("owner."+record["kind"], actor="owner", target=record["id"],
+                                            outcome="error" if error else "success",
+                                            context={"stage": outcome["stage"], **({"code": error} if error else {})})
+                except Exception:  # noqa: BLE001 - audit failure cannot turn a committed restore into a failed restore
+                    self.service.operation_audit_failure = "AUDIT_UNAVAILABLE"
+            finally:
+                with self.lock:
+                    self.busy = None
+                    self.save(record, **outcome)
 
     async def receive(self, identifier, stream):
         with self.lock:
@@ -225,12 +240,19 @@ class OwnerOperations:
         self.service.data_ready()
         with self.lock:
             record = self.read(identifier)
-            if data.get("sha256") != record.get("sha256") or set(data) != {"action", "sha256"}:
+            fields = {"action", "sha256"}
+            if record["kind"] == "vault_restore":
+                fields.add("password")
+            if data.get("sha256") != record.get("sha256") or set(data) - fields or "action" not in data:
                 raise DomainError("RESTORE_CONFLICT", "Confirm the exact inspected recovery archive.", 409)
+            password = data.get("password")
+            if password is not None and not isinstance(password, str):
+                raise DomainError("INVALID_REQUEST", "The archive password must be text.", 422)
+            encoded = password.encode("utf-8") if password else None
             if data["action"] == "inspect" and record["state"] == "UPLOADED":
-                self.launch(record, "INSPECTING")
+                self.launch(record, "INSPECTING", password=encoded)
             elif data["action"] == "restore" and record["state"] == "AWAITING_CONFIRMATION":
-                self.launch(record, "RESTORING")
+                self.launch(record, "RESTORING", password=encoded)
             else:
                 raise DomainError("RESTORE_CONFLICT", "The recovery operation is not ready for this action.", 409)
             return self.public(record)

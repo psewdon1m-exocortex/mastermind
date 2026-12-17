@@ -14,10 +14,10 @@
       "manifest_sha256": "a545f83895b487a9b1330cb4255e76c5f9b6446fb77cbc2f79e77a5c99c024bd"
     },
     "saturn": {
-      "version": "0.2.22",
-      "tag": "saturn-v0.2.22",
-      "revision": "b67eacf06e77c24ec3dad143d411d7532c66da2b",
-      "manifest_sha256": "a3004cace3ae08ee7b3d604104b677f42070a9d6e2ce894d4c0be10dc4fdb46a"
+      "version": "0.2.23",
+      "tag": "saturn-v0.2.23",
+      "revision": "5f52d431dacd7f664c70eccf411482378ea6b391",
+      "manifest_sha256": "bffb0f5f513581537098fa243934b06e13fdc32f2b9fefc08eba0b6cc6458c7d"
     },
     "chronos": {
       "version": "0.2.16",

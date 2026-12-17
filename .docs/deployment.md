@@ -23,7 +23,7 @@ Preparation starts no application and changes no ingress. It generates internal 
 | `MASTERMIND_ACCESS_KEY` | Owner-chosen single-line Access Key. Spaces and Unicode are used as entered. |
 | `MASTERMIND_ACCESS_KEY_FILE` | Absolute path to a root-owned mode 0600 UTF-8 file. Use this instead of the inline field for a multiline key. |
 
-Set one Access Key input before the first install. The installer transfers the exact value to Core's private credential file and clears the two inputs in `.env`. Later installs reuse that credential. Rotate an active key in Settings.
+For the regular storage profile, set one Access Key input before the first install. The installer transfers the exact value to Core's private credential file and clears the two inputs in `.env`. Later installs reuse that credential. Rotate an active key in Settings. For the encrypted storage profile, follow [Encrypted storage](encrypted-storage.md) before running the installer.
 
 Then run `sudo mastermind-install install`. The installer validates immutable locks and file hashes, pulls the three exact linux/amd64 images, installs or reuses the declared host dependencies, registers only the Mastermind head and scoped clients and initializes only its owned volumes. It preserves other host agent registrations and never installs/reloads Nginx.
 
@@ -50,6 +50,14 @@ Give the registered Mastermind head's Kernel machine principal access to
 Register that the pinned Servitor resolves as a batch. Include `services.saturn.sni`
 and `services.saturn.port` when configured. Servitor uses this head credential
 to discover and prepare the signed application release.
+
+For the **Component updates** cards, grant the Mastermind Core machine principal
+access to the public Volt values referenced by `repositories.mastermind.url`
+and `repositories.forge.url`. Bridge and Weaver use their own release tags in
+the Mastermind repository. Scheme uses `scheme-v*` releases in Forge. Set each
+value to an HTTPS GitHub repository URL, with an optional `.git` suffix. Core
+reads the current Register value on each check and before installation. An
+installed Scheme editor and its available rollback work offline.
 
 For monthly Chronos reports, provision a dedicated opaque `chronos_report_token` in Volt and bind `services.mastermind.secrets.chronos_report_token` to it. Grant the Chronos Kernel machine principal resolution of that binding plus `services.mastermind.sni` and `services.mastermind.port`; Mastermind Core resolves the same token binding for request authentication. Keep this credential separate from the event-card reader token. In the Vault, create the branch note `chronos_analytics.md` and a template such as `root/templates/chronos_note.md` containing a literal `@chronos_analytics` link. Chronos selects that template in its Settings. Each accepted report is created as `Chronos YYYY-MM.md` in the Vault root.
 

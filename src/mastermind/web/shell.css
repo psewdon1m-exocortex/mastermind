@@ -278,3 +278,28 @@ input[type=search]::-webkit-search-cancel-button,input[type=search]::-webkit-sea
 #content.settings-page [data-card="backup"] .backup-agent-details summary { cursor:pointer; }
 #content.settings-page [data-card="backup"] .backup-agent-details p { margin:12px 0; }
 #content.settings-page [data-card="backup"] .backup-agent-details button { width:min(280px,100%); }
+
+#content.settings-page .component-versions {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));
+  gap:12px;
+  list-style:none;
+  padding:0;
+  margin:0;
+}
+#content.settings-page .component-versions li {
+  display:grid;
+  grid-template-rows:auto auto minmax(1.4em,1fr) auto;
+  gap:12px;
+  border:1px solid var(--inner);
+  padding:16px;
+}
+#content.settings-page .component-versions :is(h3,p,dl,dd) { margin:0; }
+#content.settings-page .component-versions dl {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:6px 12px;
+}
+#content.settings-page .component-versions p { color:var(--muted); }
+#content.settings-page .component-actions { display:flex; gap:8px; flex-wrap:wrap; }
+#content.settings-page .component-actions button { flex:1 1 110px; }

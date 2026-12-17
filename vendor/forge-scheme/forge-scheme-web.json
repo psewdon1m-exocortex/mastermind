@@ -1,0 +1,15 @@
+{
+  "format": "forge-scheme-web-v1",
+  "version": "0.0.5",
+  "protocol": 1,
+  "documentSchemas": [
+    1
+  ],
+  "releaseTag": "scheme-v0.0.5",
+  "sourceRevision": "2b5b5ddcab2b9b23649bd4fdaa8b7faad85ef2b8",
+  "artifact": {
+    "name": "forge-scheme-web.json.gz",
+    "size": 774424,
+    "sha256": "e7f8bdbae7589ae2f3cad1f1f0fe4e88f16d09b311c72498744af788eed9f751"
+  }
+}

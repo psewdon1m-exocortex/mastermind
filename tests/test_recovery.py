@@ -152,6 +152,22 @@ def test_clean_restore_to_separate_home_with_external_keys(recovery, tmp_path):
         state.close()
 
 
+def test_encrypted_host_restore_preserves_the_current_access_key(recovery, tmp_path):
+    backup, restore, auth = recovery
+    original = populate(backup, auth)
+    archive = tmp_path / "encrypted-host.zip"
+    backup.create(archive)
+    current = auth.login(" exact\nkey ", "owner")
+    auth.rotate(" exact\nkey ", "current host Access Key", current["token"])
+    verifier = auth.state.setting("access_key_verifier")
+    auth.vault_key = object()
+
+    restore.apply(archive)
+
+    assert auth.state.setting("access_key_verifier") == verifier
+    assert original == {rel: sha_file(path) for rel, path in file_inventory(backup.config.vault)}
+
+
 class Crash(BaseException):
     pass
 

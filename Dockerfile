@@ -18,6 +18,9 @@ COPY requirements.lock /app/requirements.lock
 RUN pip install --no-cache-dir -r requirements.lock \
     && useradd --uid 10001 --create-home --shell /usr/sbin/nologin mastermind
 COPY src /app/src
+COPY component-lock.json /app/component-lock.json
+COPY vendor/forge-scheme/ /app/vendor/forge-scheme/
+COPY .release/components.json /app/.release/components.json
 COPY --from=weaver_source /mastermind_weaver /app/src/mastermind_weaver
 COPY --from=bridge_source /bundle /app/bridge
 COPY --chmod=0555 bin/mastermind /usr/local/bin/mastermind

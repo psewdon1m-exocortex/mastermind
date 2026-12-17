@@ -1,4 +1,4 @@
-import {api} from './ui.js';
+import {api,state} from './ui.js';
 import {hashFile} from './crusher.js';
 
 const terminal = new Set(['COMPLETED', 'ROLLED_BACK', 'FAILED']);
@@ -18,15 +18,25 @@ function meta(values) { const dl = node('dl', null, 'meta'); for (const [key,val
 
 // The shared layout, with streaming file IO for a multi-GiB three-component head.
 // No Blob/ArrayBuffer copy of the complete ZIP is made in the browser or API.
-export function openGroupUpdates({rollback = false} = {}) {
+export function openGroupUpdates({rollback = false, component = null} = {}) {
   document.querySelectorAll('dialog.exo-update').forEach(el => el.close());
-  const focus = document.activeElement, view = modal(rollback ? 'Previous version' : 'Updates');
-  let closed = false, timer, discovery, target, record, checking = false, busy = false, error = '', connection = '';
+  const label = component?.label || 'Mastermind';
+  const candidate = row => ({
+    installed_version: row.installed_version,
+    available_version: row.release_version,
+    component_version: row.install_version,
+    update_available: Boolean(row.install_version),
+    compatible: Boolean(row.install_version),
+  });
+  const focus = document.activeElement, view = modal(component ? label + ' update' : rollback ? 'Previous version' : 'Updates');
+  let closed = false, timer, discovery = component ? candidate(component.row) : undefined;
+  let target, record, checking = false, busy = false, error = '', connection = '';
   let file, checkedHash, saved = false, hashing = false, measured, lastTerminal, warning, renderKey;
   let downloadStartedFor;
-  let statusKnown = false, mutation = 0;
-  const active = () => Boolean(record?.phase && !terminal.has(record.phase));
+  let statusKnown = false, otherUpdate = false, mutation = 0;
+  const active = () => otherUpdate || Boolean(record?.phase && !terminal.has(record.phase));
   const version = () => rollback ? target?.version : discovery?.available_version;
+  const installTarget = () => component ? label + ' ' + discovery?.component_version : version();
   async function perform(action) {
     if (busy || !statusKnown) return;
     busy = true;
@@ -47,11 +57,13 @@ export function openGroupUpdates({rollback = false} = {}) {
     const installedLabel = connection && discovery ? 'Last known installed' : 'Installed';
     c.append(meta([[installedLabel, discovery?.installed_version ?? 'Checking…'], ['Servitor', discovery ? 'Available' : 'Checking…'], ['Registry', discovery ? 'Checked' : 'Unavailable']]));
     const discoveryBox = node('section', null, 'box'); discoveryBox.append(node('h3','Discovery'));
-    discoveryBox.append(node('p', checking ? 'Checking for updates…' : rollback ? target?.available ? 'Previous version: ' + target.version : 'No verified previous version is available.' : discovery?.update_available ? 'Mastermind ' + discovery.available_version + ' is available.' : discovery ? 'No new updates are available.' : 'Release discovery is unavailable.'));
-    discoveryBox.append(node('p', 'Core, Runtime and Worker use one signed release. A full backup is downloaded before installation starts.', 'muted'));
+    discoveryBox.append(node('p', checking ? 'Checking for updates…' : rollback ? target?.available ? 'Previous version: ' + target.version : 'No verified previous version is available.' : discovery?.update_available ? label + ' ' + (discovery.component_version || discovery.available_version) + ' is available.' : discovery ? 'No new updates are available.' : 'Release discovery is unavailable.'));
+    discoveryBox.append(node('p', component && discovery?.update_available
+      ? 'Mastermind ' + version() + ' updates this component. The other component versions stay the same.'
+      : 'Core, Runtime and Worker use one signed release. A full backup is downloaded before installation starts.', 'muted'));
     const actions = node('div',null,'actions'), again = button('Check again', () => void check()); again.disabled = checking || busy || active(); actions.append(again);
     if ((rollback && target?.available) || (!rollback && discovery?.update_available)) {
-      const install = button((rollback ? 'Return to ' : 'Install ') + version(), backupWarning);
+      const install = button((component ? 'Update ' : rollback ? 'Return to ' : 'Install ') + installTarget(), backupWarning);
       install.disabled = !statusKnown || checking || busy || active() || (!rollback && !discovery.compatible); actions.append(install);
       if (!rollback && !discovery.compatible) discoveryBox.append(node('p','The signed component profile or saved-copy protocol is incompatible.','error'));
     }
@@ -138,16 +150,23 @@ export function openGroupUpdates({rollback = false} = {}) {
   }
   function backupWarning() {
     if (warning) return;
-    warning = modal((rollback ? 'Return to ' : 'Install ') + version(), true);
+    const selection = component && {
+      component: component.id, component_version: discovery.component_version, version: version(),
+    };
+    warning = modal((component ? 'Update ' : rollback ? 'Return to ' : 'Install ') + installTarget(), true);
     const current = warning;
     const box = node('section',null,'warning'); box.append(node('h3','Save a backup before continuing'),node('p','A full encrypted ZIP will be prepared and downloaded first. The update starts automatically after the download completes. Keep the ZIP for recovery.'));
     const create = button('Create backup and install', () => {
       current.dialog.close();
       void perform(async () => {
         try {
-          record = await api('/api/owner/updates' + (rollback ? '/rollback' : ''), {
-            method: 'POST', body: rollback ? {job_id: target.job_id} : {version: version()},
-          });
+          if (component) {
+            record = await api('/api/owner/component-updates/install', {method: 'POST', body: selection});
+          } else {
+            record = await api('/api/owner/updates' + (rollback ? '/rollback' : ''), {
+              method: 'POST', body: rollback ? {job_id: target.job_id} : {version: version()},
+            });
+          }
         } catch (failure) {
           if (failure.status >= 400 && failure.status < 500) throw failure;
           statusKnown = false;
@@ -161,7 +180,15 @@ export function openGroupUpdates({rollback = false} = {}) {
   }
   async function check() {
     if (checking || closed) return; checking=true; error=''; render();
-    try { discovery = await api('/api/owner/updates/check',{method:'POST',body:{}}); if (rollback) target = await api('/api/owner/updates/rollback'); }
+    try {
+      if (component) {
+        const {components} = await api('/api/owner/component-updates/' + component.id + '/check',{method:'POST',body:{}});
+        discovery = candidate(components[component.id]);
+      } else {
+        discovery = await api('/api/owner/updates/check',{method:'POST',body:{}});
+        if (rollback) target = await api('/api/owner/updates/rollback');
+      }
+    }
     catch (failure) { discovery=undefined; error=failure.message; }
     finally { checking=false; render(); }
   }
@@ -172,15 +199,17 @@ export function openGroupUpdates({rollback = false} = {}) {
       try {
         const observed = await api('/api/owner/updates');
         if (before === mutation) {
-          record = observed;
+          const owned = !component || observed.component === component.id;
+          otherUpdate = !owned && Boolean(observed.phase && !terminal.has(observed.phase));
+          record = owned ? observed : undefined;
           statusKnown = true;
-          connection = '';
-          if (record.phase === 'WAITING_SAVED' && !record.download_consumed && downloadStartedFor !== record.request_id) {
+          connection = otherUpdate ? 'Another update is already in progress.' : '';
+          if (record?.phase === 'WAITING_SAVED' && !record.download_consumed && downloadStartedFor !== record.request_id) {
             downloadStartedFor = record.request_id;
             const link = node('a'); link.href = '/api/owner/updates/' + encodeURIComponent(record.request_id) + '/backup';
             link.download = 'mastermind-backup.zip'; document.body.append(link); link.click(); link.remove();
           }
-          if (terminal.has(record.phase) && lastTerminal !== record.request_id + record.phase) {
+          if (terminal.has(record?.phase) && lastTerminal !== record.request_id + record.phase) {
             lastTerminal = record.request_id + record.phase;
             await check();
           }
@@ -197,6 +226,7 @@ export function openGroupUpdates({rollback = false} = {}) {
     render(); if (!closed) timer=setTimeout(observe,1500);
   }
   view.dialog.addEventListener('close',()=>{closed=true;clearTimeout(timer);warning?.dialog.close();if(focus?.isConnected)focus.focus();},{once:true});
-  void check(); void observe();
+  if (!component) void check();
+  void observe();
   return {close:()=>view.dialog.close()};
 }

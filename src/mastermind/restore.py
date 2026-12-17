@@ -87,6 +87,11 @@ class Restore:
         staged = State(database)
         try:
             with staged.transaction() as db:
+                if self.auth.vault_key:
+                    verifier = self.state.setting("access_key_verifier")
+                    db.execute("DELETE FROM settings WHERE key='access_key_verifier'")
+                    if verifier is not None:
+                        db.execute("INSERT INTO settings VALUES(?,?)", ("access_key_verifier", json.dumps(verifier)))
                 if vault_only:
                     # Keep the target Shell's settings/credentials/history, but no
                     # old cache, access capability or in-flight writer may bind to
@@ -129,13 +134,13 @@ class Restore:
         finally:
             staged.close()
 
-    def apply(self, source, *, create_safety_backup=True, vault_only=False):
+    def apply(self, source, *, create_safety_backup=True, vault_only=False, password=None):
         if not self.operation_lock.acquire(blocking=False):
             raise DomainError("VAULT_BUSY", "A restore is already running.", 423)
         self.active = True
         try:
             self.on_begin()
-            return self._apply(source, create_safety_backup=create_safety_backup, vault_only=vault_only)
+            return self._apply(source, create_safety_backup=create_safety_backup, vault_only=vault_only, password=password)
         finally:
             self.active = False
             try:
@@ -147,7 +152,7 @@ class Restore:
             finally:
                 self.operation_lock.release()
 
-    def _apply(self, source, *, create_safety_backup=True, vault_only=False):
+    def _apply(self, source, *, create_safety_backup=True, vault_only=False, password=None):
         self.last_warning = None
         manifest = self.vault_archive.describe(source) if vault_only else self.backup.verify_wrapper(source)
         operation_id = secrets.token_hex(16)
@@ -176,7 +181,7 @@ class Restore:
             required = manifest["expanded_bytes"]*4 + source.stat().st_size*2 + self.backup.estimate()*2
             with self.backup.spool.operation(required) as work:
                 if vault_only:
-                    tree, _ = self.vault_archive.unpack(source, work)
+                    tree, _ = self.vault_archive.unpack(source, work, password)
                     with closing(sqlite3.connect(tree / "restored.sqlite3")) as copy:
                         self.state.db.backup(copy, pages=256)
                 else:

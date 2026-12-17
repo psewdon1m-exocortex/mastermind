@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 ORDERS = {
     "navigation": ["dashboard", "vault", "crusher", "shares", "settings"],
     "dashboard": ["cpu", "ram", "disk", "uptime", "connectedness", "items", "heatmap", "crusher_access"],
-    "settings": ["appearance", "security", "context_indexing", "gryphon", "wyvern", "backup", "updates", "logs", "timezone"],
+    "settings": ["appearance", "security", "context_indexing", "gryphon", "wyvern", "backup", "components", "updates", "logs", "timezone"],
 }
 
 

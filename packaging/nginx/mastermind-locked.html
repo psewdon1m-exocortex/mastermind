@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mastermind · Unlock Vault</title>
+<style>
+:root { color-scheme: dark; font: 1rem monospace; }
+body { background: #080808; color: #fafafa; min-height: 100vh; margin: 0; display: grid; place-items: center; }
+main { width: min(24rem, 85vw); }
+form { display: grid; gap: .8rem; border: 1px solid #888; padding: 1.3rem; }
+textarea, button { font: inherit; color: inherit; background: #080808; border: 1px solid #888; padding: .65rem; }
+textarea { resize: vertical; -webkit-text-security: disc; }
+button { cursor: pointer; }
+button:disabled { cursor: wait; opacity: .6; }
+:focus-visible { outline: 2px solid #ff4c82; outline-offset: 3px; }
+#status { margin: 0; }
+</style>
+<script src="/_mastermind-unlock.js" defer></script>
+</head>
+<body>
+<main>
+<h1>Mastermind</h1>
+<form method="post">
+<label for="access-key">Access Key</label>
+<textarea id="access-key" rows="1" autocomplete="current-password" autocapitalize="none" spellcheck="false" required></textarea>
+<button type="submit">Unlock Vault</button>
+<p id="status" role="status"></p>
+</form>
+</main>
+</body>
+</html>

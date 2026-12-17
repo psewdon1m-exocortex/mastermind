@@ -193,10 +193,10 @@ def install_operator(app, service, owner, bounded_json):
 
     @app.post("/api/owner/operations", dependencies=[Depends(owner)])
     async def create_operation(request: Request):
-        data = await bounded_json(request, 4096)
-        if set(data)-{"kind", "size"}:
+        data = await bounded_json(request, 64 * 1024)
+        if set(data)-{"kind", "size", "access_key"}:
             raise DomainError("INVALID_REQUEST", "Maintenance operation fields are invalid.", 422)
-        return await asyncio.to_thread(service.owner_operations.create, data.get("kind"), data.get("size"))
+        return await asyncio.to_thread(service.owner_operations.create, data.get("kind"), data.get("size"), data.get("access_key"))
 
     @app.get("/api/owner/operations/{identifier}", dependencies=[Depends(owner)])
     def operation(identifier: str):
@@ -212,7 +212,7 @@ def install_operator(app, service, owner, bounded_json):
 
     @app.post("/api/owner/operations/{identifier}/confirm", dependencies=[Depends(owner)])
     async def confirm(identifier: str, request: Request):
-        return await asyncio.to_thread(service.owner_operations.confirm, identifier, await bounded_json(request, 4096))
+        return await asyncio.to_thread(service.owner_operations.confirm, identifier, await bounded_json(request, 64 * 1024))
 
     class Download(StreamingResponse):
         def __init__(self, record, path):

@@ -1,16 +1,16 @@
 {
   "schema": 1,
   "service": "mastermind",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "obsidian": {
-    "version": "v1.13.7",
-    "published": "2026-08-12T13:57:51Z",
+    "version": "v1.15.1",
+    "published": "2026-11-12T15:43:18Z",
     "assets": [
       {
-        "name": "Obsidian-1.13.7.AppImage",
-        "url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.13.7/Obsidian-1.13.7.AppImage",
-        "size": 136902072,
-        "digest": "sha256:e0d8e0a611624de8c9c7dcd8a9e648279fb0a0d552faa1312b7e4f3a5fa72663"
+        "name": "Obsidian-1.15.1.AppImage",
+        "url": "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/Obsidian-1.15.1.AppImage",
+        "size": 138240796,
+        "digest": "sha256:515ff49bb263d08841069adc46002dae94562e5041fb7762b3a1dcb7be10a51a"
       }
     ]
   },

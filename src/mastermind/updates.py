@@ -102,7 +102,7 @@ class Updates:
     def public(self):
         if self.record is None:
             return {"state": "idle"}
-        return {key: self.record[key] for key in ("request_id", "phase", "version", "updated_at", "error", "job_id", "operation", "size", "sha256", "download_consumed", "download_complete", "save_expires_at", "progress", "job_state", "job_message", "recovery_uploading")
+        return {key: self.record[key] for key in ("request_id", "phase", "version", "updated_at", "error", "job_id", "operation", "size", "sha256", "download_consumed", "download_complete", "save_expires_at", "progress", "job_state", "job_message", "recovery_uploading", "component", "component_version")
                 if key in self.record}
 
     def discover(self):
@@ -147,7 +147,7 @@ class Updates:
         target = self.rollback_target(job_id)
         return self.submit(target["previous_version"], rollback_of=job_id)
 
-    def submit(self, version, *, rollback_of=None):
+    def submit(self, version, *, rollback_of=None, expected_manifest=None, component=None, component_version=None):
         if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
             raise DomainError("VERSION_INVALID", "Select an exact stable release version.", 422)
         with self.lock:
@@ -157,6 +157,10 @@ class Updates:
                            "operation": "rollback" if rollback_of else "update"}
             if rollback_of:
                 self.record["rollback_of"] = rollback_of
+            if expected_manifest:
+                self.record["expected_manifest"] = expected_manifest
+            if component:
+                self.record.update(component=component, component_version=component_version)
             self.save()
             self.thread = threading.Thread(target=self.run, name="mastermind-update", daemon=True)
             self.thread.start()
@@ -187,6 +191,9 @@ class Updates:
             prepared = self.updater.call("POST", root + "/preparations", data=preparation, timeout=3600)
             if prepared.get("state") != "COMPLETED" or prepared.get("version") != version:
                 raise DomainError("UPDATE_INCOMPATIBLE", "Release preparation was not completed.", 409)
+            expected = self.record.get("expected_manifest")
+            if expected and prepared.get("manifest_sha256") != expected:
+                raise DomainError("COMPONENT_RELEASE_CHANGED", "The verified release differs from the selected update.", 409)
             self.save(preparation_id=prepared["id"])
             backup = self.service.backup
             backup.trust_key()

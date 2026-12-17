@@ -248,10 +248,10 @@ def create_admin_app(service):
 
     @app.post("/v1/operations")
     async def create(request: Request):
-        data = await bounded_json(request, 4096)
-        if set(data)-{"kind", "size"}:
+        data = await bounded_json(request, 64 * 1024)
+        if set(data)-{"kind", "size", "access_key"}:
             raise DomainError("INVALID_REQUEST", "Unsupported maintenance fields.", 422)
-        return await asyncio.to_thread(service.owner_operations.create, data.get("kind"), data.get("size"))
+        return await asyncio.to_thread(service.owner_operations.create, data.get("kind"), data.get("size"), data.get("access_key"))
 
     @app.get("/v1/operations/{identifier}")
     def operation(identifier: str):
@@ -263,7 +263,7 @@ def create_admin_app(service):
 
     @app.post("/v1/operations/{identifier}/confirm")
     async def confirm(identifier: str, request: Request):
-        return await asyncio.to_thread(service.owner_operations.confirm, identifier, await bounded_json(request, 4096))
+        return await asyncio.to_thread(service.owner_operations.confirm, identifier, await bounded_json(request, 64 * 1024))
 
     @app.delete("/v1/operations/{identifier}")
     def remove(identifier: str):

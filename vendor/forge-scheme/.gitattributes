@@ -1,0 +1,3 @@
+forge-scheme-web.json -text
+*.gz binary
+*.sig binary

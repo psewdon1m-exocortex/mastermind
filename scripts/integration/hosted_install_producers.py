@@ -220,6 +220,7 @@ def provision_register(cert, credentials, *, recovery_material=False):
     }
     public = {
         "services.volt.sni": domain("volt"), "services.volt.port": "443", **chronos,
+        "repositories.forge.url": "https://github.com/psewdon1m/forge.git",
         **{f"repositories.{role}.url": "https://github.com/psewdon1m-exocortex/" + upstream
            for role, upstream in {"mastermind": "mastermind", "chronos": "chronos", "gryphon": "gryphon",
                                   "wyvern": "wyvern", "updater": "servitor", "servitor": "servitor"}.items()},
@@ -267,7 +268,8 @@ def provision_register(cert, credentials, *, recovery_material=False):
         release_keys = sorted(items.keys() & {f"repositories.{role}.url" for role in servitor_repositories})
         scopes = {
             "chronos-machine": [*chronos, "repositories.chronos.url", "services.chronos.url"],
-            "mastermind-machine": [*application, "services.chronos.sni", "services.chronos.port", *release_keys],
+            "mastermind-machine": [*application, "services.chronos.sni", "services.chronos.port",
+                                   "repositories.forge.url", *release_keys],
             "servitor-machine": ["repositories.mastermind.url", "repositories.gryphon.url", "repositories.wyvern.url",
                                  "repositories.updater.url", "repositories.servitor.url"],
         }

@@ -6,6 +6,7 @@ import zipfile
 
 from .errors import DomainError
 from .fs import directory_inventory, file_inventory, remove_private_tree, sha_file
+from .mirror_crypto import seal_mirror
 from .spool import private_open
 
 
@@ -37,9 +38,11 @@ class Exports:
                     if self.current == identifier:
                         self.current = None
 
-    def prepare(self, kind):
+    def prepare(self, kind, *, mirror_key=None, challenge=None):
         if kind not in ("archive", "mirror", "portable"):
             raise DomainError("EXPORT_INVALID", "The export purpose is invalid.", 422)
+        if kind == "mirror" and (mirror_key is None or challenge is None):
+            raise DomainError("MIRROR_KEY_UNAVAILABLE", "A protected mirror transfer key is required.", 503)
         with self.lock:
             self.prune()
             if sum(entry["leases"] for entry in self.entries.values()) >= 4:
@@ -55,10 +58,12 @@ class Exports:
                           or entry["changes"] != self.backup.state.db.total_changes
                           or self.dirty and self.dirty.pending()):
                 entry = None
+            if entry and kind == "mirror" and entry.get("mirror_transfer") not in (None, (mirror_key, challenge)):
+                entry = None
             if entry and kind in entry["artifacts"]:
                 entry["leases"] += 1
                 return {"snapshot_id": entry["id"], **entry["artifacts"][kind]}
-            required = self.backup.estimate() * (5 if kind == "archive" else 3)
+            required = self.backup.estimate() * (5 if kind == "archive" else 4 if kind == "mirror" else 3)
             with self.backup.spool.lock.acquire(timeout=0):
                 self.backup.spool.reserve(required)
                 if entry is None:
@@ -79,7 +84,7 @@ class Exports:
                 identifier = entry["id"]
                 if kind not in entry["artifacts"]:
                     folder = self.directory / identifier
-                    destination = folder / (kind + ".zip")
+                    destination = folder / ("mirror.enc" if kind == "mirror" else kind + ".zip")
                     try:
                         if kind == "archive":
                             self.backup.pack(folder, entry["boundary"], destination)
@@ -87,11 +92,18 @@ class Exports:
                             from .portable import pack
                             pack(folder, entry["boundary"], destination, self.backup.config)
                         else:
-                            with private_open(destination) as raw, zipfile.ZipFile(raw, "w", zipfile.ZIP_STORED) as archive:
-                                for relative, path in directory_inventory(folder / "vault"):
-                                    archive.write(path, relative + "/")
-                                for relative, path in file_inventory(folder / "vault"):
-                                    archive.write(path, relative)
+                            staging = folder / "mirror-staging.zip"
+                            try:
+                                with private_open(staging) as raw, zipfile.ZipFile(raw, "w", zipfile.ZIP_STORED) as archive:
+                                    for relative, path in directory_inventory(folder / "vault"):
+                                        archive.write(path, relative + "/")
+                                    for relative, path in file_inventory(folder / "vault"):
+                                        archive.write(path, relative)
+                                seal_mirror(staging, destination, mirror_key, challenge, entry["boundary"]["generation"],
+                                            self.backup.config.max_backup_bytes)
+                            finally:
+                                staging.unlink(missing_ok=True)
+                            entry["mirror_transfer"] = (mirror_key, challenge)
                         size = destination.stat().st_size
                         if size > self.backup.config.max_backup_bytes:
                             raise DomainError("SIZE_LIMIT", "The completed export exceeds its limit.", 413)

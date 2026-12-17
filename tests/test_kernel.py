@@ -31,6 +31,43 @@ def fixture_peer():
     return state, httpx.Client(transport=httpx.MockTransport(handler))
 
 
+def test_repository_uses_fresh_public_register_value():
+    key = "repositories.mastermind.url"
+    values = {"repositories": {"mastermind": {"url": REF}}}
+    snapshot = {"schema": "exocortex.register.snapshot.v1", "values": values,
+                "checksum": "sha256:" + hashlib.sha256(json.dumps({"values": values},
+                    separators=(",", ":"), sort_keys=True).encode()).hexdigest()}
+    item = {"value": "https://github.com/register-fixture/mastermind.git", "secret": False, "volt_revision": 1}
+
+    def handler(request):
+        assert request.headers["authorization"] == "Bearer fixture-credential"
+        if request.method == "GET":
+            return httpx.Response(200, json=snapshot)
+        assert json.loads(request.content) == {"keys": [key]}
+        return httpx.Response(200, json={"schema": "exocortex.register.resolution.v1", "values": {key: item}})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        kernel = Kernel("https://kernel.test", lambda: "fixture-credential", client=client)
+        assert kernel.github_repository("mastermind") == "register-fixture/mastermind"
+        item["value"] = "https://github.com/other-owner/renamed/"
+        assert kernel.github_repository("mastermind") == "other-owner/renamed"
+        for url, secret in (
+            ("https://github.com/other-owner/renamed", True),
+            ("https://user:credential@github.com/org/repo", False),
+            ("https://github.com.attacker.invalid/org/repo", False),
+            ("https://github.com:8443/org/repo", False),
+            ("http://github.com/org/repo", False),
+            ("https://github.com/org/repo/releases", False),
+            ("https://github.com/org/repo?label=branch", False),
+            ("https://github.com/org/..", False),
+        ):
+            item.update(value=url, secret=secret)
+            with pytest.raises(DomainError) as error:
+                kernel.github_repository("mastermind")
+            assert error.value.code == "REGISTER_REPOSITORY_INVALID"
+            assert url not in str(error.value)
+
+
 def test_exact_memory_cache_expiry_rotation_and_cold_start(tmp_path):
     peer, client = fixture_peer()
     clock = [0]

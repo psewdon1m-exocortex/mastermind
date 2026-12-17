@@ -13,10 +13,10 @@ import sys
 import threading
 import time
 import uuid
-import zipfile
 from dataclasses import replace
 from pathlib import Path
 
+import pyzipper
 import pyrage
 import uvicorn
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -67,8 +67,11 @@ def main():
             raise RuntimeError("Synthetic Core did not start")
         expected = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in file_inventory(config.vault)}
         subprocess.run(["node", "scripts/probe_vault_archive.cjs", str(work)], cwd=ROOT, check=True, timeout=120)
-        with zipfile.ZipFile(work / "vault.zip") as archive:
-            downloaded = {i.filename: hashlib.sha256(archive.read(i)).hexdigest() for i in archive.infolist() if not i.is_dir()}
+        with pyzipper.AESZipFile(work / "vault.zip") as archive:
+            files = [entry for entry in archive.infolist() if not entry.is_dir()]
+            assert all(entry.flag_bits & 1 and entry.wz_aes_strength == 3 for entry in files)
+            archive.setpassword(secrets["bootstrap_access_key"].encode())
+            downloaded = {entry.filename: hashlib.sha256(archive.read(entry)).hexdigest() for entry in files}
             assert "empty/nested/" in archive.namelist()
         assert downloaded == expected, "ZIP must contain the exact Vault root"
         assert {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in file_inventory(config.vault)} == expected

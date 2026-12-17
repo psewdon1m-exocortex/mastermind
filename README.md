@@ -28,7 +28,7 @@ data inside `.obsidian` remains opaque. The central enrollment contract supports
 archive, mirror or both, with the scoped Saturn reader accompanying mirror.
 Servitor handles the signed three-image update and rollback transaction.
 
-The development version is **0.1.0**. Current acceptance evidence and remaining
+The development version is **0.1.1**. Current acceptance evidence and remaining
 gates are recorded in [IMPLEMENTATION](.docs/IMPLEMENTATION.md). Development images
 and local producer candidates are not published releases. See the exact
 [producer patch lock](.docs/compatibility.json) and

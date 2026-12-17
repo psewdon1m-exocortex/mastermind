@@ -220,12 +220,19 @@ def assemble(args, updater_bundle, *, canonical):
         dependencies.update(servitor=updater_version, servitor_backup=updater_version)
     else:
         dependencies["neptune"] = pin("neptune.version")
+    obsidian = json.loads((ROOT / "component-lock.json").read_text("utf-8"))["obsidian"]
+    obsidian_version = obsidian["version"].removeprefix("v")
+    obsidian_appimage = next(asset for asset in obsidian["assets"] if asset["name"] == f"Obsidian-{obsidian_version}.AppImage")
+    obsidian_sha256 = obsidian_appimage["digest"].removeprefix("sha256:")
+    if not re.fullmatch(r"[a-f0-9]{64}", obsidian_sha256):
+        raise ValueError("Invalid pinned Obsidian AppImage digest")
     manifest = {"schema_version": 1, "service": "mastermind", "version": version,
         "image": {"reference": image, "digest": image_digest},
         "compose_bundle": {"url": base+"/"+bundle.name, "sha256": digest(bundle.read_bytes())},
         "database_schema": 2, "minimum_updater_version": updater_version,
         "mastermind": {"profile": "mastermind.components.v1", "source_sha": args.source_sha, "platform": "linux/amd64",
-            "components": components, "bridge_version": bridge_version, "obsidian_version": "1.13.7",
+            "components": components, "bridge_version": bridge_version, "obsidian_version": obsidian_version,
+            "obsidian_appimage_sha256": obsidian_sha256,
             "model_sha256": model["files"]["model.onnx"]["sha256"], "minimum_source_schema": 1, "maximum_source_schema": 2, "saved_copy_protocol": 2,
             "curator_model_sha256": json.loads((ROOT/"curator-model.lock.json").read_text())["model"]["sha256"],
             "dependencies": dependencies,

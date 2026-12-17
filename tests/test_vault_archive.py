@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 
 import pytest
+import pyzipper
 from test_api import api as api_fixture
 from test_api import authenticate
 from test_owner_operations import wait
@@ -343,14 +344,21 @@ def test_owner_vault_download_inspect_restore_exact_digest_and_revoked_capabilit
     authenticate(client)
     files = populate(service.backup)
     assert client.post('/api/owner/operations', json={"kind": "vault"}, headers={"X-CSRF-Token": "wrong"}).status_code == 403
-    identifier = client.post('/api/owner/operations', json={"kind": "vault"}).json()["id"]
+    assert client.post('/api/owner/operations', json={"kind": "vault"}).status_code == 422
+    assert client.post('/api/owner/operations', json={"kind": "vault", "access_key": "wrong"}).status_code == 403
+    password = " exact 🔐 key "
+    identifier = client.post('/api/owner/operations', json={"kind": "vault", "access_key": password}).json()["id"]
     assert wait(service, identifier)["state"] == "COMPLETED"
     download = client.get('/api/owner/operations/'+identifier+'/download')
     assert download.status_code == 200 and download.headers['content-type'] == 'application/zip'
     assert download.headers['content-disposition'] == 'attachment; filename="vault.zip"'
     digest = hashlib.sha256(download.content).hexdigest()
     assert download.headers['x-content-sha256'] == digest
-    with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+    with pyzipper.AESZipFile(io.BytesIO(download.content)) as archive:
+        entry = next(i for i in archive.infolist() if not i.is_dir())
+        with pytest.raises(RuntimeError):
+            archive.read(entry)
+        archive.setpassword(password.encode())
         assert {i.filename: archive.read(i) for i in archive.infolist() if not i.is_dir()} == files
     assert not (service.owner_operations.directory / identifier / "download.zip").exists()
     service.state.set_setting("appearance", {"accent": "#789abc"})
@@ -364,10 +372,12 @@ def test_owner_vault_download_inspect_restore_exact_digest_and_revoked_capabilit
     assert client.put(route+'/content', content=download.content).json()["sha256"] == digest
     assert client.post(route+'/confirm', json={"action": "restore", "sha256": digest}).status_code == 409
     assert client.post(route+'/confirm', json={"action": "inspect", "sha256": "0"*64}).status_code == 409
-    assert client.post(route+'/confirm', json={"action": "inspect", "sha256": digest}).status_code == 200
+    assert client.post(route+'/confirm', json={"action": "inspect", "sha256": digest, "password": "incorrect"}).status_code == 200
+    assert wait(service, identifier)["error"] == "VAULT_ZIP_PASSWORD_INVALID"
+    assert client.post(route+'/confirm', json={"action": "inspect", "sha256": digest, "password": password}).status_code == 200
     assert wait(service, identifier)["inspection"]["notes"] == 2
     atomic_write(service.config.vault / "Added.md", b"later")
-    assert client.post(route+'/confirm', json={"action": "restore", "sha256": digest}).status_code == 200
+    assert client.post(route+'/confirm', json={"action": "restore", "sha256": digest, "password": password}).status_code == 200
     assert wait(service, identifier)["state"] == "COMPLETED"
     assert client.get('/api/auth/session').status_code == 401
     authenticate(client)

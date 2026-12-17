@@ -1,5 +1,6 @@
 import hashlib
 import time
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -75,6 +76,9 @@ def test_second_core_is_rejected_before_opening_or_migrating_the_database(api, m
 
 def test_neptune_exports_require_separate_capability_and_exact_receipts(api):
     client, service = api
+    control_file = service.secrets.directory / "neptune_control_token"
+    atomic_write(control_file, b"scoped-fixture-neptune-control-token")
+    service.config = replace(service.config, neptune_token_file=control_file)
     authenticate(client)
     client.post("/api/notes", json={"path": "A.md", "text": "opaque test note"})
     route = "/api/internal/neptune/mirror"
@@ -83,8 +87,12 @@ def test_neptune_exports_require_separate_capability_and_exact_receipts(api):
     headers = {"Authorization": "Bearer neptune-export-test-token", "X-Neptune-Purpose": "shared"}
     assert client.post(route, headers=headers).status_code == 403
     headers["X-Neptune-Purpose"] = "mirror"
+    assert client.post(route, headers=headers).status_code == 426
+    headers.update({"X-Mastermind-Mirror-Encryption": "aes-gcm-hkdf-v1", "X-Mastermind-Mirror-Nonce": "2" * 32})
     result = client.post(route, headers=headers)
-    assert result.status_code == 200
+    assert result.status_code == 200, result.text if result.status_code != 200 else None
+    assert result.headers["content-type"] == "application/vnd.exocortex.mastermind-mirror"
+    assert b"opaque test note" not in result.content
     assert int(result.headers["content-length"]) == len(result.content)
     assert hashlib.sha256(result.content).hexdigest() == result.headers["x-content-sha256"]
     assert all(entry["leases"] == 0 for entry in service.exports.entries.values())

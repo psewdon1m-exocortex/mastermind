@@ -1,0 +1,16 @@
+[Unit]
+Description=Mastermind encrypted Vault unlock
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/exocortex/mastermind-unlock.env
+RuntimeDirectory=mastermind-unlock
+RuntimeDirectoryMode=0755
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/exocortex/mastermind/packaging/vault_unlock.py serve --origin ${MASTERMIND_PUBLIC_URL} --nginx-group ${MASTERMIND_NGINX_GROUP}
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -31,8 +31,9 @@ def verify(verifier, value):
 
 
 class Auth:
-    def __init__(self, state, audit):
+    def __init__(self, state, audit, vault_key=None):
         self.state, self.audit = state, audit
+        self.vault_key = vault_key
         self.kdf_slots = threading.BoundedSemaphore(2)
         self.revoke_listeners = []
 
@@ -58,17 +59,36 @@ class Auth:
             db.execute("DELETE FROM rate_limits WHERE rowid IN (SELECT rowid FROM rate_limits "
                        "ORDER BY occurred_at DESC LIMIT -1 OFFSET 10000)")
 
+    def prove_vault_export(self, access_key):
+        if not isinstance(access_key, str) or not access_key:
+            raise DomainError("ACCESS_KEY_REQUIRED", "Enter the current Access Key to encrypt the Vault ZIP.", 422)
+        self.rate("owner-vault-zip-key")
+        if not self.kdf_slots.acquire(blocking=False):
+            raise DomainError("RATE_LIMITED", "Authentication is busy. Try again shortly.", 429)
+        try:
+            verifier = self.state.setting("access_key_verifier")
+            accepted = self.vault_key.verify(access_key) if self.vault_key else verifier is not None and verify(verifier, access_key)
+        finally:
+            self.kdf_slots.release()
+        if not accepted:
+            raise DomainError("ACCESS_KEY_INVALID", "The current Access Key was not accepted.", 403)
+        return access_key.encode("utf-8")
+
     def login(self, access_key, address):
         value = exact_value(access_key)
         self.rate("owner-login:" + digest(address))
         self.rate("owner-login-global", count=30)
         verifier = self.state.setting("access_key_verifier")
-        if verifier is None:
+        if verifier is None and self.vault_key is None:
             raise DomainError("NOT_CONFIGURED", "Owner authentication is not configured.", 503)
         if not self.kdf_slots.acquire(blocking=False):
             raise DomainError("RATE_LIMITED", "Authentication is busy; try again later.", 429)
         try:
-            accepted = verify(verifier, value)
+            accepted = self.vault_key.verify(value) if self.vault_key else verify(verifier, value)
+            if self.vault_key and accepted and (verifier is None or not verify(verifier, value)):
+                # Keep an owner verifier in portable backups for recovery on a regular installation.
+                with self.state.transaction():
+                    self.state.set_setting("access_key_verifier", HASHER.hash(value))
         finally:
             self.kdf_slots.release()
         if not accepted:
@@ -116,9 +136,13 @@ class Auth:
     def rotate(self, current_value, new_value, current_token):
         self.session(current_token)
         self.rate("owner-rotation", count=3, seconds=300)
-        if not verify(self.state.setting("access_key_verifier"), current_value):
+        current, new = exact_value(current_value), exact_value(new_value)
+        if self.vault_key and not new:
+            raise DomainError("ACCESS_KEY_REQUIRED", "The encrypted volume requires a nonempty Access Key.", 422)
+        accepted = self.vault_key.rotate(current, new) if self.vault_key else verify(self.state.setting("access_key_verifier"), current)
+        if not accepted:
             raise DomainError("UNAUTHORIZED", "Current Access Key proof was not accepted.", 401)
-        verifier = HASHER.hash(exact_value(new_value))
+        verifier = HASHER.hash(new)
         with self.state.transaction():
             self.state.set_setting("access_key_verifier", verifier)
             self.revoke()

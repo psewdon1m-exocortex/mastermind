@@ -5,12 +5,13 @@ import {state,$,$$,api,escape,card,reorder,poll,humanBytes,stamp,bind,pending,di
 import {hashFile} from './crusher.js';
 import {wyvernCard} from './wyvern.js';
 import {openGroupUpdates} from './group-updates.js';
+import {componentPanel, bindComponentUpdates} from './component-updates.js';
 import {contextIndexingCard} from './context-indexing.js';
 import {gryphonCard} from './gryphon.js';
 
 const operationLabel=kind=>({backup:'Service snapshot',restore:'Service restore',vault:'Vault ZIP',vault_restore:'Vault restore',portable:'Vault copy',logs:'Archived logs'})[kind]||kind;
 
-export async function startOperation(kind,file=null,resume=null){
+export async function startOperation(kind,file=null,resume=null,accessKey=null){
   let identifier=resume,stop=()=>{},finished=false;
   const restoring=()=>kind==='restore'||kind==='vault_restore';
   const controller=new AbortController(),viewSignal=state.viewController?.signal;
@@ -22,22 +23,36 @@ export async function startOperation(kind,file=null,resume=null){
   const route=()=>'/api/owner/operations/'+identifier;
   function stage(text){if(modal.element.isConnected)$('[data-stage]',modal.element).textContent=text;}
   function render(record){if(!modal.element.isConnected)return;stage(record.stage.replaceAll('_',' '));$('.progress span',modal.element).style.width=record.progress+'%';$('.progress',modal.element).setAttribute('aria-valuenow',record.progress);}
-  async function inspect(record){await request(route()+'/confirm',{method:'POST',body:{action:'inspect',sha256:record.sha256}});stop=poll(check,1000);}
+  const passwordInput='<label>Archive password<textarea data-archive-password class="secret" autocomplete="off" spellcheck="false"></textarea></label>';
+  const archiveMessage=code=>({VAULT_ZIP_PASSWORD_REQUIRED:'Enter the Access Key used to create this ZIP.',VAULT_ZIP_PASSWORD_INVALID:'The archive did not accept that password.'})[code]||'';
+  async function inspect(record,password){
+    modal.error.textContent='';
+    await request(route()+'/confirm',{method:'POST',body:{action:'inspect',sha256:record.sha256,...(password?{password}:{})}});
+    stop=poll(check,1000);
+  }
   async function check(){
     if(!modal.element.isConnected){stop();return;}
     try{
       const record=await request(route(),{allow401:true});render(record);if(!modal.element.isConnected)return;const details=$('[data-details]',modal.element);
       if(record.state==='UPLOADED'){
-        stop();details.innerHTML='<p>The complete archive is staged. Verify it before deciding whether to restore.</p><button data-inspect>Inspect staged archive</button>';
-        $('[data-inspect]',modal.element).onclick=e=>pending(e.target,()=>inspect(record));
+        stop();modal.error.textContent=archiveMessage(record.error);
+        details.innerHTML='<p>The complete archive is staged. Verify it before deciding whether to restore.</p>'+(kind==='vault_restore'?passwordInput:'')+'<button data-inspect>Inspect staged archive</button>';
+        const input=$('[data-archive-password]',details),password=input?opaqueInput(input):null;
+        $('[data-inspect]',modal.element).onclick=e=>pending(e.target,()=>inspect(record,password?.value()));
       }else if(record.state==='AWAITING_CONFIRMATION'){
         stop();const data=record.inspection;
         const vault=kind==='vault_restore';
         details.innerHTML=vault
           ?`<p>Verified Obsidian Vault ZIP</p><p>${data.notes} notes · ${data.files} files · ${data.directories} folders · ${escape(humanBytes(data.expanded_bytes))} expanded</p><p>Vault root: ${escape(data.root_prefix||'archive root')}</p>${data.files===0?'<p class="danger">This archive contains no files. Restoring it removes all current Vault files.</p>':''}<p class="danger">Replaces all Vault files, including Obsidian settings and plugins. Current Mastermind settings and connections stay in place. Active sessions, Shared links and Crusher access codes end. The previous generation is retained until verification, then removed.</p><button data-restore class="danger">Restore this Vault</button>`
           :`<p>Verified snapshot: ${escape(stamp(Date.parse(data.manifest.boundary)/1000))}</p><p>${data.notes} notes · ${escape(humanBytes(data.manifest.expanded_bytes))} expanded · schema ${data.manifest.schema}</p><p class="danger">Restore replaces the current Vault and mandatory service state, creates a safety backup, and ends active sessions.</p><button data-restore class="danger">Restore this snapshot</button>`;
-        $('[data-restore]',modal.element).onclick=()=>confirmation(vault?'Replace current Vault':'Replace current state',vault?'Replace the complete Vault with this verified archive? Keep a downloaded copy of the current Vault if you want to return to it after completion.':'Restore this verified snapshot and end active sessions?',async()=>{
-          await api(route()+'/confirm',{method:'POST',body:{action:'restore',sha256:record.sha256}});
+        modal.error.textContent=archiveMessage(record.error);
+        const restoreButton=$('[data-restore]',details);
+        if(vault&&data.encrypted)restoreButton.insertAdjacentHTML('beforebegin',passwordInput);
+        const input=$('[data-archive-password]',details),password=input?opaqueInput(input):null;
+        restoreButton.onclick=()=>confirmation(vault?'Replace current Vault':'Replace current state',vault?'Replace the complete Vault with this verified archive? Keep a downloaded copy of the current Vault if you want to return to it after completion.':'Restore this verified snapshot and end active sessions?',async()=>{
+          const value=password?.value();
+          if(password&&!value)throw Error('Enter the archive password.');
+          await api(route()+'/confirm',{method:'POST',body:{action:'restore',sha256:record.sha256,...(value?{password:value}:{})}});
           await startOperation(kind,null,identifier);
         },vault?'Restore Vault':'Restore snapshot');
       }else if(record.state==='COMPLETED'&&!finished){
@@ -51,7 +66,8 @@ export async function startOperation(kind,file=null,resume=null){
     }catch(error){if(error.status===401){stop();modal.error.textContent='Session ended. Sign in again and check the operation in Settings.';}else if(error.name!=='AbortError')throw error;}
   }
   try{
-    const record=resume?await request(route()):await request('/api/owner/operations',{method:'POST',body:{kind,...(file?{size:file.size}:{})}});
+    const record=resume?await request(route()):await request('/api/owner/operations',{method:'POST',body:{kind,...(file?{size:file.size}:{}),...(accessKey!==null?{access_key:accessKey}:{})}});
+    accessKey=null;
     identifier=record.id;kind=record.kind;render(record);
     if(file){
       modal.setBusy(true);
@@ -81,6 +97,18 @@ function chooseRestore(kind){
   };
 }
 
+function downloadVaultZip(){
+  const modal=dialog('Download Vault ZIP','<form class="security-access-form"><label>Current Access Key<textarea class="secret" name="access" autocomplete="current-password" spellcheck="false"></textarea></label><p>This Access Key protects the files in the ZIP.</p><button type="submit">Create encrypted ZIP</button></form>');
+  const secret=opaqueInput($('[name=access]',modal.element));
+  $('form',modal.element).onsubmit=event=>{
+    event.preventDefault();
+    const key=secret.value();
+    if(!key){modal.error.textContent='Enter the current Access Key.';return;}
+    secret.reset();modal.close(true);
+    void startOperation('vault',null,null,key);
+  };
+}
+
 function rotateAccessKey(){const modal=dialog('Security',`<form class="security-access-form"><label>Current Access Key<textarea class="secret" name="current" autocomplete="current-password" spellcheck="false"></textarea></label><label>New Access Key<textarea class="secret" name="next" autocomplete="new-password" spellcheck="false"></textarea></label><label>Repeat New Access Key<textarea class="secret" name="confirmation" autocomplete="new-password" spellcheck="false"></textarea></label><p>Applying a new key revokes every other operator session.</p><button type="submit">Change Access Key</button></form>`);
   modal.element.classList.add('security-access-overlay');
   const current=opaqueInput($('[name=current]',modal.element)),next=opaqueInput($('[name=next]',modal.element)),confirmation=opaqueInput($('[name=confirmation]',modal.element));
@@ -93,10 +121,11 @@ export async function settings(root){
   root.classList.add('settings-page');
   root.innerHTML=`<div class="grid settings-grid">${card('appearance','Appearance',`<div class="group"><h3>Color correction</h3><p>Changes preview immediately and apply to both authenticated views and sign-in.</p><div class="row settings-color-row"><input type="color" aria-label="Accent preview" data-color value="${state.prefs.accent}"><label class="sr-only" for="accent-hex">Accent hex</label><input id="accent-hex" data-hex value="${state.prefs.accent}" spellcheck="false"><button data-reset-color>Reset color</button><button data-apply-color>Apply color</button></div><p data-accent-error class="error-message" role="alert"></p></div><div class="group"><h3>Left menu position</h3><p>Reveal the Sidebar from the edge or keep it fixed on wide screens.</p><label class="inline"><input type="checkbox" data-sidebar ${state.prefs.sidebar==='auto'?'checked':''}>Auto open and hide sidebar on mouse hover</label></div>`,{wide:true})}
   ${card('security','Security',`<div class="group"><h3>Changing Access Key</h3><p>Changing the Access Key ends all other active browser sessions.</p><button class="action" data-rotate>Change Access Key</button></div><div class="group"><h3>Connection with Kernel</h3><div data-connection>Loading connection…</div><button class="security-token-action" data-kernel-token>Change secure Kernel access token</button></div>`,{wide:true})}
-  ${card('backup','Backup',`<div class="group backup-manual-group"><h3>Manual snapshot</h3><p>The encrypted snapshot includes the full Vault, Mastermind settings and mandatory service state. Recovery keys are stored separately. Vault ZIP contains only the complete Obsidian folder, including attachments, plugins and their data, without archive encryption.</p><div class="backup-action-grid"><button class="action" data-backup>Create and download snapshot</button><button class="action" data-vault-backup>Download Vault ZIP</button></div></div>
+  ${card('backup','Backup',`<div class="group backup-manual-group"><h3>Manual snapshot</h3><p>The encrypted snapshot includes the full Vault, Mastermind settings and mandatory service state. Recovery keys are stored separately. Vault ZIP contains the Obsidian folder, including attachments and plugins, with files encrypted using your current Access Key.</p><div class="backup-action-grid"><button class="action" data-backup>Create and download snapshot</button><button class="action" data-vault-backup>Download Vault ZIP</button></div></div>
     <div class="group backup-neptune-group"><h3>Automatic backup to Saturn</h3><p>Configure automatic backups for the pipelines enrolled in Saturn.</p><div data-agents>Checking backup worker…</div><div data-backup-policy></div><div class="row settings-actions"><button data-agent-init>Connect backup worker</button><button class="backup-unlink-action" data-agent-unlink hidden>Disconnect backup worker</button></div><details class="backup-agent-details"><summary>Agent details</summary><p data-agent-meta></p><button data-agent-refresh>Refresh status</button></details></div>
     <div class="group backup-restore-group"><h3>Restore local backup</h3><p>Choose an encrypted service snapshot or an Obsidian Vault ZIP. The selected archive is verified before replacement.</p><div class="backup-action-grid"><button class="action" data-restore-file>Restore ZIP snapshot</button><button class="action" data-vault-restore-file>Restore Vault ZIP</button></div></div>
     <div class="group backup-maintenance-group"><h3>Recent maintenance operations</h3><div data-operations class="list"></div></div>`,{wide:true})}
+  ${card('components','Component updates',componentPanel,{wide:true})}
   ${card('updates','Updates',`<div class="group"><h3>Update pipeline</h3><p>Core, Runtime and Worker update together through the local Servitor.</p><p>Installed version: <strong class="accent" data-version>Loading…</strong></p><div class="status-line"><span>Local update helper</span><span data-updater>Not verified</span></div><div class="status-line"><span>Approved release registry</span><span data-registry>Not checked</span></div><button class="action" data-update-check>Check for updates</button><p data-update-state></p></div>`,{wide:true})}
   ${card('logs','Logs','<div data-service-logs></div>',{wide:true})}
   ${card('timezone','Activity timezone',`<div class="group"><h3>Calendar timezone</h3><p>Changes day grouping. Historical UTC events remain unchanged.</p><label class="sr-only" for="activity-timezone">Calendar timezone</label><input id="activity-timezone" data-timezone value="${escape(state.prefs.timezone)}" placeholder="Europe/Istanbul"></div>`,{wide:true})}</div>`;
@@ -120,7 +149,7 @@ export async function settings(root){
   async function refreshConnection(){connection=await api('/api/owner/connection');if(root.isConnected)$('[data-connection]',root).innerHTML=`<label class="sr-only" for="mastermind-kernel-url">Kernel URL</label><input id="mastermind-kernel-url" type="url" data-kernel-url value="${escape(connection.url||'')}" placeholder="https://kernel.example.com"><div class="status-line"><span>Kernel Core</span><span class="${connection.state==='VERIFIED'?'success':'danger'}">${escape(connection.state)}<i aria-hidden="true" class="security-status-square"></i></span></div>`;}
   bind(root,'click','[data-rotate]',rotateAccessKey);bind(root,'change','[data-kernel-url]',async(e,b)=>{const url=b.value.trim();if(url===connection.url)return;try{await api('/api/owner/connection',{method:'POST',body:{url}});await refreshConnection();notice('Kernel URL verified and saved.');}catch(error){b.value=connection.url||'';notice(error.message,true);}});bind(root,'click','[data-kernel-token]',()=>connectionForm('token',connection,refreshConnection));
   bind(root,'click','[data-backup]',(e,b)=>pending(b,()=>startOperation('backup')));
-  bind(root,'click','[data-vault-backup]',(e,b)=>pending(b,()=>startOperation('vault')));
+  bind(root,'click','[data-vault-backup]',downloadVaultZip);
   bind(root,'click','[data-restore-file]',()=>chooseRestore('restore'));
   bind(root,'click','[data-vault-restore-file]',()=>chooseRestore('vault_restore'));
   bind(root,'click','[data-logs-download]',(e,b)=>pending(b,()=>startOperation('logs')));
@@ -169,12 +198,14 @@ export async function settings(root){
   }
   bind(root,'click','[data-agent-unlink]',()=>unlinkNeptune());
   bind(root,'click','[data-agent-refresh]',(e,b)=>pending(b,agents));bind(root,'click','[data-agent-init]',()=>agentDialog());bind(root,'click','[data-agent-review]',()=>agentDialog());
+  const observeComponentUpdate = bindComponentUpdates(root);
   bind(root,'click','[data-update-check]',()=>openGroupUpdates());
   bind(root,'click','[data-op-review]',(e,b)=>startOperation(b.dataset.opKind,null,b.dataset.opReview));
   const rollbackButton=document.createElement('button');rollbackButton.className='action settings-secondary-action';rollbackButton.textContent='Return to previous version';rollbackButton.dataset.versionRollback='';$('[data-update-check]',root).after(rollbackButton);
   rollbackButton.onclick=()=>openGroupUpdates({rollback:true});
   bind(root,'click','[data-op-delete]',(e,b)=>{const id=b.dataset.opDelete;confirmation('Remove staged operation','Remove this completed or abandoned operation and its staged archive?',async()=>{await api('/api/owner/operations/'+id,{method:'DELETE'});await refresh();},'Remove staged files');});
   async function refresh(){const [ops,updates]=await Promise.all([api('/api/owner/operations'),api('/api/owner/updates')]);if(!root.isConnected)return;
+    observeComponentUpdate(updates);
     $('[data-operations]',root).innerHTML=ops.length?ops.map(op=>{const restoring=['restore','vault_restore'].includes(op.kind);return `<div class="list-row"><div>${escape(operationLabel(op.kind))} · ${escape(op.stage.replaceAll('_',' '))}<br><small>${escape(stamp(op.created_at))}${op.error?' · '+escape(op.error):''}</small></div><span>${op.size?escape(humanBytes(op.size)):''}</span><div class="row-actions">${restoring?`<button data-op-review="${op.id}" data-op-kind="${escape(op.kind)}">Review</button>`:''}${op.state==='COMPLETED'&&!restoring&&!op.download_consumed?`<a download href="/api/owner/operations/${op.id}/download">Download</a>`:''}<button data-op-delete="${op.id}" ${['RUNNING','RECEIVING'].includes(op.state)?'disabled':''}>Remove</button></div></div>`;}).join(''):'<p class="empty">No staged maintenance operations.</p>';
     $('[data-update-state]',root).textContent='Update state: '+(updates.phase||updates.state)+(updates.error?' · '+updates.error:'');if(Date.now()-agentTick>15000){agentTick=Date.now();await agents();}}
   await refreshConnection();const stop=poll(refresh,3000);return()=>{stop();stopWyvern();stopGryphon();stopPolicy();stopLogs();document.documentElement.style.setProperty('--accent',state.prefs.accent);};

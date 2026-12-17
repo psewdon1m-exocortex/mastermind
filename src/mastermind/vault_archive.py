@@ -1,4 +1,4 @@
-"""Plain Obsidian Vault ZIPs: bounded validation and private staging, never live extraction."""
+"""Obsidian Vault ZIPs: bounded validation and private staging, never live extraction."""
 import os
 import stat
 import struct
@@ -7,6 +7,8 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 
+import pyzipper
+
 from .deadline import check, snapshot_budget
 from .errors import DomainError
 from .fs import directory_inventory, file_inventory, name_key, resolve, safe_relative, sha_file
@@ -14,6 +16,7 @@ from .spool import BoundedWriter, copy_bounded, private_open
 
 FORMAT = "obsidian-vault-zip/v1"
 CENTRAL_LIMIT = 64 * 1024**2
+ZIP_ERRORS = (zipfile.BadZipFile, pyzipper.BadZipFile)
 
 
 def invalid(message="Choose a complete Obsidian Vault ZIP with its contents at the archive root."):
@@ -64,17 +67,21 @@ def members(archive, config):
     entries = archive.infolist()
     if len(entries) > config.max_archive_entries:
         raise invalid("The Vault ZIP contains too many entries.")
-    paths, nodes, total = {}, {}, 0
+    paths, nodes, total, encrypted = {}, {}, 0, False
     for item in entries:
         check()
         path = safe_relative(item.filename[:-1] if item.is_dir() else item.filename)
         if item.orig_filename != item.filename:
             raise invalid("The ZIP reader normalized an unsafe member name.")
         mode = stat.S_IFMT(item.external_attr >> 16)
-        if item.flag_bits & 1 or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or mode not in (
+        sealed = bool(item.flag_bits & 1)
+        if sealed and getattr(item, "wz_aes_strength", None) != 3:
+            raise invalid("Only AES-256 encryption is supported for protected Vault ZIP entries.")
+        encrypted |= sealed
+        if item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or mode not in (
             (0, stat.S_IFDIR) if item.is_dir() else (0, stat.S_IFREG)
         ):
-            raise invalid("Encrypted, linked or unsupported ZIP entries are not accepted.")
+            raise invalid("The Vault ZIP contains linked or unsupported entries.")
         if item.is_dir() and item.file_size or item.file_size > config.max_backup_bytes or item.file_size > max(1, item.compress_size)*1000:
             raise DomainError("SIZE_LIMIT", "A Vault ZIP member exceeds its expansion limit.", 413)
         total += item.file_size
@@ -104,14 +111,14 @@ def members(archive, config):
     if {path for path, item in result if not item.is_dir()} == {"manifest.json", "payload.age"}:
         raise invalid("Use Restore ZIP snapshot for an encrypted service recovery archive.")
     return result, {"format": FORMAT, "files": len(files), "directories": sum(item.is_dir() for _, item in result),
-                    "expanded_bytes": total, "root_prefix": prefix}
+                    "expanded_bytes": total, "root_prefix": prefix, "encrypted": encrypted}
 
 
 class VaultArchive:
     def __init__(self, backup):
         self.backup, self.config = backup, backup.config
 
-    def create(self, destination):
+    def create(self, destination, password=None):
         """Writer-coordinated raw Vault copy; no Shell settings or recovery keys."""
         with snapshot_budget(), self.backup.spool.operation(self.backup.estimate()*3) as folder:
             with self.backup.coordinator.boundary(), self.backup.state.lock:
@@ -119,7 +126,11 @@ class VaultArchive:
             # Fast deflate avoids excessive CPU work on already compressed attachments.
             with private_open(destination) as stream:
                 writer = BoundedWriter(stream, self.config.max_backup_bytes)
-                with zipfile.ZipFile(writer, "w", zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as archive:
+                library = pyzipper.AESZipFile if password is not None else zipfile.ZipFile
+                with library(writer, "w", zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as archive:
+                    if password is not None:
+                        archive.setpassword(password)
+                        archive.setencryption(pyzipper.WZ_AES, nbits=256)
                     for relative, path in directory_inventory(tree):
                         check()
                         archive.write(path, relative+"/")
@@ -134,13 +145,13 @@ class VaultArchive:
         source = Path(source)
         try:
             directory_budget(source, self.config)
-            with zipfile.ZipFile(source) as archive:
+            with pyzipper.AESZipFile(source) as archive:
                 _, info = members(archive, self.config)
                 return info
-        except (zipfile.BadZipFile, ValueError, OverflowError, struct.error):
+        except (*ZIP_ERRORS, ValueError, OverflowError, struct.error):
             raise invalid() from None
 
-    def unpack(self, source, folder):
+    def unpack(self, source, folder, password=None):
         source = Path(source)
         tree = folder / "checked"
         vault = tree / "vault"
@@ -148,8 +159,12 @@ class VaultArchive:
         notes, names = 0, set()
         try:
             directory_budget(source, self.config)
-            with zipfile.ZipFile(source) as archive:
+            with pyzipper.AESZipFile(source) as archive:
                 entries, info = members(archive, self.config)
+                if info["encrypted"]:
+                    if not password:
+                        raise DomainError("VAULT_ZIP_PASSWORD_REQUIRED", "Enter the Access Key that protected this ZIP.", 422)
+                    archive.setpassword(password)
                 for relative, item in entries:
                     check()
                     destination = resolve(vault, relative, internal=True)
@@ -175,12 +190,16 @@ class VaultArchive:
                         names.add(key)
                         notes += 1
             return tree, {**info, "notes": notes}
-        except (zipfile.BadZipFile, EOFError, ValueError, UnicodeError, OverflowError, RuntimeError, zlib.error, struct.error):
+        except RuntimeError as error:
+            if "Bad password" in str(error):
+                raise DomainError("VAULT_ZIP_PASSWORD_INVALID", "The archive did not accept that password.", 422) from None
+            raise invalid("The Vault ZIP is damaged or contains an unreadable note.") from None
+        except (*ZIP_ERRORS, EOFError, ValueError, UnicodeError, OverflowError, zlib.error, struct.error):
             raise invalid("The Vault ZIP is damaged or contains an unreadable note.") from None
 
-    def inspect(self, source):
+    def inspect(self, source, password=None):
         info = self.describe(source)
         with snapshot_budget(), self.backup.spool.operation(info["expanded_bytes"]+64*1024**2) as folder:
-            _, info = self.unpack(source, folder)
+            _, info = self.unpack(source, folder, password)
         return {**info, "sessions_will_be_invalidated": True, "shell_settings_preserved": True,
                 "shared_links_will_be_revoked": True}

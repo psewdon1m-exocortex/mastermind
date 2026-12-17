@@ -3,6 +3,7 @@ import base64
 import hmac
 import json
 import os
+import re
 import secrets
 import ssl
 import threading
@@ -26,6 +27,7 @@ from .auth import Auth
 from .backup import Backup, checked_json
 from .backup_policy import BackupPolicy, PolicyTransport
 from .bridge_artifacts import bridge_version
+from .component_updates import ComponentUpdates
 from .config import Config
 from .coordinator import Coordinator
 from .crusher import Crusher
@@ -35,6 +37,8 @@ from .exports import Exports
 from .fs import name_key, safe_relative, sha_bytes
 from .integrations import Chronos, Neptune, resource_path
 from .kernel import Kernel
+from .host_vault_key import HostVaultKey
+from .mirror_crypto import MEDIA_TYPE as MIRROR_MEDIA_TYPE, PROTOCOL as MIRROR_PROTOCOL, mirror_key
 from .locking import FileMutex
 from .monthly_reports import create_report, template_info
 from .native_rename import NativeRename
@@ -42,6 +46,7 @@ from .references import excluded_spans, parse
 from .restore import Restore
 from .runtime_client import RuntimeClient
 from .runtime_monitor import RuntimeMonitor
+from .scheme_editor import SchemeEditor
 from .secret_store import ShellSecrets, read_credential_file
 from .semantic import Semantic
 from .shared import Shared, SharedConflict
@@ -124,7 +129,9 @@ class Service:
             "context_indexing.canonical_move", context={"fields": fields})
         self.activity = Activity(self.state)
         self.coordinator.on_native_checkpoint = self.activity.ingest
-        self.auth = Auth(self.state, self.audit)
+        protected = (config.home / ".host-encrypted").is_file()
+        vault_key = HostVaultKey(self.secrets.directory / "vault-key.sock") if protected else None
+        self.auth = Auth(self.state, self.audit, vault_key)
         self.backup = Backup(config, self.state, self.coordinator, self.vault, self.secrets, self.audit)
         self.backup_policy = BackupPolicy(PolicyTransport(config), self.state,
             lambda: bool(config.neptune_token_file and config.neptune_token_file.is_file()))
@@ -147,6 +154,8 @@ class Service:
         self.auth.revoke_listeners.append(self.close_sockets)
         self.restore.on_begin = lambda: self.close_sockets(None)
         self.updates = Updates(self)
+        self.component_updates = ComponentUpdates(self.updates, config.bridge_artifacts, weaver_version, self.kernel)
+        self.scheme_editor = SchemeEditor(config.home / "scheme-editor", kernel=self.kernel)
         self.shared = Shared(self.vault, self.auth, self.secrets, self.audit, self.data_ready)
         self.crusher_access = CrusherAccess(config, self.state, self.auth, self.audit, self.data_ready)
         from .gryphon import Gryphon
@@ -187,9 +196,11 @@ class Service:
             self.vault.index(force=True)
             self.dirty.flush()
             self.dirty.start()
-            if self.state.setting("access_key_verifier") is None and self.secrets.available("bootstrap_access_key"):
+            if self.auth.vault_key is None and self.state.setting("access_key_verifier") is None \
+                    and self.secrets.available("bootstrap_access_key"):
                 self.auth.initialize(self.secrets.read("bootstrap_access_key"))
-            self.ready = self.state.setting("access_key_verifier") is not None
+            self.ready = (self.auth.vault_key.socket_path.is_socket() if self.auth.vault_key else
+                          self.state.setting("access_key_verifier") is not None)
             self.maintenance = threading.Thread(target=self.maintain, name="mastermind-index", daemon=True)
             self.maintenance.start()
             self.failure = None
@@ -682,6 +693,49 @@ def create_app(config=None, service=None):
     async def owner_external(kind: str, target: str):
         return await external_metadata(kind, target)
 
+    @app.get("/internal/bridge/scheme/editor", dependencies=[Depends(bridge)])
+    def scheme_editor_asset():
+        return JSONResponse(context.scheme_editor.editor(), headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/owner/scheme", dependencies=[owner_dependency])
+    def scheme_editor_state():
+        return context.scheme_editor.status()
+
+    @app.post("/api/owner/scheme/check", dependencies=[owner_dependency])
+    def scheme_editor_check():
+        return context.scheme_editor.check()
+
+    @app.post("/api/owner/scheme/update", dependencies=[owner_dependency])
+    async def scheme_editor_update(request: Request):
+        data = await bounded_json(request, 4096)
+        return await asyncio.to_thread(context.scheme_editor.install, require_text(data, "version"),
+                                       require_text(data, "manifest_sha256"))
+
+    @app.post("/api/owner/scheme/rollback", dependencies=[owner_dependency])
+    async def scheme_editor_rollback(request: Request):
+        data = await bounded_json(request, 4096)
+        return await asyncio.to_thread(context.scheme_editor.rollback, require_text(data, "manifest_sha256"))
+
+    @app.get("/api/owner/component-updates", dependencies=[owner_dependency])
+    def component_inventory():
+        return {"components": context.component_updates.inventory()}
+
+    @app.post("/api/owner/component-updates/check", dependencies=[owner_dependency])
+    def component_check():
+        return context.component_updates.check()
+
+    @app.post("/api/owner/component-updates/{component}/check", dependencies=[owner_dependency])
+    def component_check_one(component: str):
+        return context.component_updates.check(component)
+
+    @app.post("/api/owner/component-updates/install", dependencies=[owner_dependency])
+    async def component_install(request: Request):
+        data = await bounded_json(request, 4096)
+        return await asyncio.to_thread(
+            context.component_updates.submit, require_text(data, "component"),
+            require_text(data, "component_version"), require_text(data, "version"),
+        )
+
     @app.get("/api/owner/updates", dependencies=[owner_dependency])
     def update_status():
         return context.updates.public()
@@ -770,7 +824,7 @@ def create_app(config=None, service=None):
         return await asyncio.to_thread(verify)
 
     class ExportResponse(StreamingResponse):
-        def __init__(self, artifact, filename="mastermind-backup.zip"):
+        def __init__(self, artifact, filename="mastermind-backup.zip", *, mirror=False):
             self.artifact = artifact
             def chunks():
                 deadline = time.monotonic() + 3600
@@ -779,10 +833,11 @@ def create_app(config=None, service=None):
                         if time.monotonic() > deadline:
                             raise DomainError("EXPORT_TIMEOUT", "The export transfer exceeded its deadline.", 408)
                         yield block
-            super().__init__(chunks(), media_type="application/zip", headers={
+            super().__init__(chunks(), media_type=MIRROR_MEDIA_TYPE if mirror else "application/zip", headers={
                 "Content-Length": str(artifact["size"]), "ETag": '"' + artifact["sha256"] + '"',
                 "X-Mastermind-Generation": str(artifact["generation"]), "X-Content-SHA256": artifact["sha256"],
-                "Content-Disposition": 'attachment; filename="' + filename + '"'})
+                "Content-Disposition": 'attachment; filename="' + filename + '"', "Cache-Control": "no-store",
+                **({"X-Mastermind-Mirror-Encryption": MIRROR_PROTOCOL} if mirror else {})})
 
         async def __call__(self, scope, receive, send):
             try:
@@ -821,7 +876,19 @@ def create_app(config=None, service=None):
         if request.headers.get("x-neptune-purpose") != kind:
             raise DomainError("FORBIDDEN", "The Neptune export purpose was not accepted.", 403)
         context.backup_policy.assert_export_ready()
-        preparation = asyncio.create_task(asyncio.to_thread(context.exports.prepare, kind))
+        key, challenge = None, None
+        if kind == "mirror":
+            challenge = request.headers.get("x-mastermind-mirror-nonce", "")
+            if request.headers.get("x-mastermind-mirror-encryption") != MIRROR_PROTOCOL \
+                    or not re.fullmatch(r"[a-f0-9]{32}", challenge):
+                raise DomainError("MIRROR_ENCRYPTION_REQUIRED", "Use a Servitor Backup release with encrypted mirror transfer.", 426)
+            if context.config.neptune_token_file is None:
+                raise DomainError("MIRROR_KEY_UNAVAILABLE", "The Mastermind mirror control credential is unavailable.", 503)
+            control = read_credential_file(context.config.neptune_token_file).strip()
+            if hmac.compare_digest(control.encode(), read_credential_file(context.config.neptune_export_token_file).strip().encode()):
+                raise DomainError("MIRROR_KEY_UNAVAILABLE", "The mirror control and export credentials must be distinct.", 503)
+            key = mirror_key(control)
+        preparation = asyncio.create_task(asyncio.to_thread(context.exports.prepare, kind, mirror_key=key, challenge=challenge))
         try:
             artifact = await asyncio.shield(preparation)
         except asyncio.CancelledError:
@@ -830,7 +897,7 @@ def create_app(config=None, service=None):
                     asyncio.create_task(asyncio.to_thread(context.exports.release, task.result()["snapshot_id"]))
             preparation.add_done_callback(abandoned)
             raise
-        return ExportResponse(artifact)
+        return ExportResponse(artifact, "mastermind-mirror.enc", mirror=True) if kind == "mirror" else ExportResponse(artifact)
 
     @app.post("/api/internal/neptune/{kind}/receipt", dependencies=[Depends(agent_export)])
     async def neptune_receipt(kind: str, request: Request):

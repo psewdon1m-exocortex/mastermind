@@ -9,17 +9,20 @@ The Backup card follows Volt's two pairs of manual actions:
 | Download | Restore | Scope |
 | --- | --- | --- |
 | Create and download snapshot | Restore ZIP snapshot | Encrypted whole-service logical recovery: Vault plus mandatory Mastermind state |
-| Download Vault ZIP | Restore Vault ZIP | Complete Obsidian Vault folder, without Shell state or archive encryption |
+| Download Vault ZIP | Restore Vault ZIP | Complete Obsidian Vault folder with AES-256 ZIP encryption, without Shell state |
 
 The first pair remains full service recovery, not a settings-only export. The second
 pair is the functional-data equivalent of Volt's `personal.volt` export and import.
-It works without recovery keys or an available Kernel, Neptune or Wyvern connection.
+It uses the current owner Access Key entered at export. It works without recovery
+keys or an available Kernel, Neptune or Wyvern connection. The ZIP stores member
+names and directory structure in the clear. Use an AES ZIP reader to open it.
 
 The download is named `vault.zip` and places the **contents of the actual Vault root** at the ZIP root. It includes
 Markdown, attachments, empty directories, `.obsidian`, themes, snippets, plugin binaries
 and plugin data, without inserting a manifest or changing file bytes. Unzip into a
 directory and open that directory as a Vault in standard Obsidian; a notes subfolder
-named `root/` remains a subfolder. Chronos/Saturn references are preserved, but their
+named `root/` remains a subfolder. Use the Access Key that was valid when the ZIP
+was created, even if the owner has since rotated it. Chronos/Saturn references are preserved, but their
 remotely stored contents are not downloaded into the archive. This export is distinct
 from the legacy portable API, which adds a Bridge reference-history snapshot.
 
@@ -27,7 +30,9 @@ Restore Vault ZIP opens a file-selection overlay and uploads into private stagin
 Inspection checks the ZIP directory before allocating entries, paths, file types,
 size/expansion bounds, CRCs, complete extraction and supported Markdown. It displays
 note/file/folder counts, expanded size and root layout before explicit replacement.
-ZIP64, stored and deflated files are supported. A single enclosing folder is removed
+ZIP64, stored and deflated files are supported. For an AES-256 ZIP, supply its
+archive password during inspection and restoration. Legacy plain ZIPs remain
+restorable. A single enclosing folder is removed
 only when it clearly contains `.obsidian`; an ordinary `root/` folder is never stripped.
 Empty Vaults also round-trip. Encrypted recovery ZIPs must use Restore ZIP snapshot.
 The upload and confirmation bind the exact SHA-256; an altered staged archive fails.
@@ -79,10 +84,10 @@ The recovery journal distinguishes pre-commit rejection from a committed generat
 
 Defaults: 8 GiB compressed, 32 GiB expanded, 100,000 members, depth 64, 8 GiB per member, maximum ratio 1000:1; backup/recovery spool 96 GiB. Reservations also account for the retained old state and filesystem space available to UID 10001. The representative qualification fixture is approximately 350 MiB. Passing that fixture does not waive maximum-size bounds or promise sufficient disk on every host.
 
-Plain Vault ZIP uses the same size and spool ceilings, a 64 MiB central-directory
+Vault ZIP uses the same size and spool ceilings, a 64 MiB central-directory
 ceiling and the configured note-size limit (8 MiB by default). The entry limit also
 counts implied directories. Case/Unicode aliases, file-directory conflicts, links,
-special files, unsupported compression and encrypted entries are rejected before
+special files, unsupported compression and unsupported ZIP encryption are rejected before
 live replacement. Mastermind's unique Markdown-basename rule still applies on import.
 
 Keep the compatible release, backup trust public key, age identity, required pepper versions and deployment bootstrap credentials outside the archive. Restoring Kernel/Volt or host agents is a separate operation. After a restore, verify note and attachment hashes, native open/Bridge, Activity/Share behavior and each declared Neptune pipeline with a fresh remote receipt. [IMPLEMENTATION](IMPLEMENTATION.md) records actual acceptance results and incomplete gates.
@@ -104,6 +109,14 @@ transfers full service recovery; mirror transfers the Vault tree and enrolls the
 separate Saturn resource reader. An archive-only profile has no resource reader;
 a mirror-only profile cannot execute archive operations. Require every declared
 capability, not an undeclared second pipeline, when deciding readiness.
+
+Mastermind and Servitor Backup must both support the encrypted mirror protocol.
+Core encrypts the mirror export with AES-256-GCM-HKDF streaming using the distinct
+Unix control credential. The HTTP bearer export token remains scoped to export.
+Servitor authenticates the ciphertext against a fresh request challenge and the
+export generation before extracting any files. Servitor sends the verified tree
+to Saturn over WebDAV/HTTPS. Saturn's tree and resource-reader contract are
+unchanged. Older worker versions fail closed on Mastermind mirror requests.
 
 Settings authors the selected schedule intent. A paired profile applies one enabled
 state and hourly interval to both schedules atomically while displaying separate

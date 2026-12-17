@@ -2,16 +2,16 @@
   "components": {
     "bridge": {
       "assets": {
-        "SHA256SUMS": "920953d89a58be9f3951438ae435aa3a1e9dec6329d531de17166b46a975554e",
-        "bridge-release.json": "33f54d9a34406c927355b7bb8090274538b0b0efc0afef0c521ef6ee17abace0",
-        "main.js": "d10281f84d7615537a96b73e0f9040982fb8c8b08229ac72f1fd2e90761bb9da",
-        "manifest.json": "be3babe4fa73588e8268d3718bbda61f875ff922da80d0b3b5f17b422af7c6b2",
-        "mastermind-bridge-0.1.1.zip": "2eee6262d687ec79408c5841ac41914230490f7d3975dd3b98c39dcc3bc3866b",
-        "styles.css": "0cac1c5f28db0139906ff988e717447feb5a140a58d6301219d42ef3c385d2c5"
+        "bridge-release.json": "b229a7459eb49e7b408c36e220b52e32c25e386c9f288ae53a4fa9d014e89d6c",
+        "main.js": "b05b95ca2478294c71248d15c60f18d3705d675bec95c85a63139c67a9fb1a95",
+        "manifest.json": "340fc45f29d217af66be712f143ad6ecde8fceb62b0918066151502b9b4bdec6",
+        "mastermind-bridge-0.1.2.zip": "c19bb8e219925149ee110609fb2c25117cf1a6fa9f3ea6b4982b064256075d4c",
+        "SHA256SUMS": "2db3b8b7fa407c40019c3ae1d0bb08b066a0e7ed8e6f01e76d1c6a64d81a2e67",
+        "styles.css": "8029ced242f9183a0f973b69f184ead9f8ba78fbdabe3448c8da7d5c6aaa8005"
       },
-      "revision": "01631c857505fd0286e72b1ee6018ff9f1e7aede",
-      "tag": "bridge-v0.1.1",
-      "version": "0.1.1"
+      "revision": "a57d18fcdc26f7d8be41845cff6fc51cd7a34aa6",
+      "tag": "bridge-v0.1.2",
+      "version": "0.1.2"
     },
     "weaver": {
       "assets": {

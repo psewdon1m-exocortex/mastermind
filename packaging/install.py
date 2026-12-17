@@ -22,6 +22,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from release_verify import regular, sha256, verify
+from vault_unlock import EncryptedStorage, StorageError
 
 if sys.platform == "linux":
     import grp
@@ -358,7 +359,21 @@ def install(directory):
     if not token or any(ord(c) < 33 or ord(c) > 126 or c in "'\"$`" for c in token):
         raise ValueError("Kernel machine credential must be an exact HTTP header token without a trailing newline")
     owner_path = directory/"secrets/core/bootstrap_access_key"
-    owner_key = owner_bootstrap_key(config, owner_path)
+    storage = EncryptedStorage(install=directory)
+    if storage.image.exists() or storage.image.is_symlink():
+        if not storage.storage_ready():
+            raise ValueError("Open the encrypted Mastermind volume before installation")
+        try:
+            storage.check_volumes()
+        except StorageError as error:
+            raise ValueError(str(error)) from None
+        if not owner_path.with_name("vault-key.sock").is_socket():
+            raise ValueError("Start the host Mastermind unlock service before installation")
+        if owner_path.exists() or owner_path.is_symlink() or any(config.get(field) for field in ACCESS_KEY_FIELDS):
+            raise ValueError("Encrypted Mastermind uses the volume Access Key. Remove bootstrap Access Key inputs")
+        owner_key = None
+    else:
+        owner_key = owner_bootstrap_key(config, owner_path)
     run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=15, operation="check Docker availability")
     rendered = json.loads(compose(directory, "config", "--format", "json", capture=True,
                                   config=config, operation="validate prepared Compose"))

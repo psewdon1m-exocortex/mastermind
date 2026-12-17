@@ -23,9 +23,9 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && echo '89a5d1fbe9e032b122202be158a2b25f15c97e0a5b8dcf92a5e6835c7b7b2acd  /tmp/kasm.deb' | sha256sum -c - \
     && apt-get install -y --no-install-recommends /tmp/kasm.deb \
     && curl --fail --location --proto '=https' --tlsv1.2 \
-    https://github.com/obsidianmd/obsidian-releases/releases/download/v1.13.7/Obsidian-1.13.7.AppImage \
+    https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/Obsidian-1.15.1.AppImage \
     -o /tmp/obsidian.AppImage \
-    && echo 'e0d8e0a611624de8c9c7dcd8a9e648279fb0a0d552faa1312b7e4f3a5fa72663  /tmp/obsidian.AppImage' | sha256sum -c - \
+    && echo '515ff49bb263d08841069adc46002dae94562e5041fb7762b3a1dcb7be10a51a  /tmp/obsidian.AppImage' | sha256sum -c - \
     && chmod 755 /tmp/obsidian.AppImage \
     && cd /opt && /tmp/obsidian.AppImage --appimage-extract >/dev/null \
     && mv squashfs-root obsidian \
