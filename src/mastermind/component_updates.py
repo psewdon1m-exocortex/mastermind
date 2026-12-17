@@ -12,7 +12,6 @@ from .bridge_artifacts import bridge_version
 from .errors import DomainError
 from .fs import sha_file
 
-
 COMPONENTS = ("obsidian", "weaver", "bridge")
 VERSION = r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}"
 OBSIDIAN = "obsidianmd/obsidian-releases"
@@ -76,7 +75,7 @@ def published_modules(repository, components):
     for page in range(1, 6):
         entries, _ = release_json(f"https://api.github.com/repos/{repository}/releases?per_page=100&page={page}")
         if not isinstance(entries, list):
-            raise ValueError("Invalid component release listing")
+            raise TypeError("Invalid component release listing")
         for entry in entries:
             for component, current in latest.items():
                 value = published_version(entry, component + "-v")

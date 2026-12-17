@@ -142,36 +142,36 @@ class OwnerOperations:
                 finally:
                     self.service.exports.release(artifact["snapshot_id"])
                 filename = "mastermind-" + ("backup-" if record["kind"] == "backup" else "vault-") + record["id"][:8]+".zip"
-                outcome = dict(state="COMPLETED", stage="READY_TO_DOWNLOAD", size=size, sha256=digest,
-                               filename=filename, progress=100)
+                outcome = {"state": "COMPLETED", "stage": "READY_TO_DOWNLOAD", "size": size, "sha256": digest,
+                               "filename": filename, "progress": 100}
             elif record["kind"] == "vault":
                 artifact = self.service.restore.vault_archive.create(folder / "download.zip", password)
                 outcome = dict(state="COMPLETED", stage="READY_TO_DOWNLOAD", progress=100, **artifact,
                                filename="vault.zip")
             elif record["kind"] == "logs":
                 self.service.audit.export(folder / "download.zip")
-                outcome = dict(state="COMPLETED", stage="READY_TO_DOWNLOAD", progress=100,
-                               size=(folder / "download.zip").stat().st_size, sha256=sha_file(folder / "download.zip"),
-                               filename="mastermind-logs-"+time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())+".zip")
+                outcome = {"state": "COMPLETED", "stage": "READY_TO_DOWNLOAD", "progress": 100,
+                               "size": (folder / "download.zip").stat().st_size, "sha256": sha_file(folder / "download.zip"),
+                               "filename": "mastermind-logs-"+time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())+".zip"}
             elif action == "INSPECTING":
                 source = folder / "upload.zip"
                 inspection = (self.service.restore.vault_archive.inspect(source, password) if record["kind"] == "vault_restore"
                               else self.service.backup.inspect(source))
-                outcome = dict(state="AWAITING_CONFIRMATION", stage="INSPECTED", inspection=inspection, progress=50)
+                outcome = {"state": "AWAITING_CONFIRMATION", "stage": "INSPECTED", "inspection": inspection, "progress": 50}
             elif action == "RESTORING":
                 if sha_file(folder / "upload.zip") != record["sha256"]:
                     raise DomainError("RESTORE_INTEGRITY", "The inspected archive changed.", 409)
                 result = self.service.restore.apply(folder / "upload.zip", vault_only=record["kind"] == "vault_restore",
                                                     password=password)
-                outcome = dict(state="COMPLETED", stage="RESTORED", result=result, progress=100)
+                outcome = {"state": "COMPLETED", "stage": "RESTORED", "result": result, "progress": 100}
         except Exception as error:  # noqa: BLE001 - persist a sanitized terminal result from the job boundary
             code = error.code if isinstance(error, DomainError) else "OPERATION_FAILED"
             if code in {"VAULT_ZIP_PASSWORD_REQUIRED", "VAULT_ZIP_PASSWORD_INVALID"} and action == "INSPECTING":
-                outcome = dict(state="UPLOADED", stage="READY_TO_INSPECT", error=code)
+                outcome = {"state": "UPLOADED", "stage": "READY_TO_INSPECT", "error": code}
             elif code in {"VAULT_ZIP_PASSWORD_REQUIRED", "VAULT_ZIP_PASSWORD_INVALID"} and action == "RESTORING":
-                outcome = dict(state="AWAITING_CONFIRMATION", stage="INSPECTED", error=code)
+                outcome = {"state": "AWAITING_CONFIRMATION", "stage": "INSPECTED", "error": code}
             else:
-                outcome = dict(state="FAILED", stage="FAILED", error=code)
+                outcome = {"state": "FAILED", "stage": "FAILED", "error": code}
         finally:
             try:
                 if outcome["state"] in {"FAILED", "INTERRUPTED"} or record["kind"] in RESTORES and outcome["state"] == "COMPLETED":

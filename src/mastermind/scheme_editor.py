@@ -48,7 +48,7 @@ def verified_manifest(key, payload, signature):
     key.verify(signature, DOMAIN + payload)
     metadata = json.loads(payload)
     if not isinstance(metadata, dict):
-        raise ValueError("Invalid Scheme manifest")
+        raise TypeError("Invalid Scheme manifest")
     number = metadata.get("version")
     artifact = metadata.get("artifact")
     revision = metadata.get("sourceRevision")
@@ -145,7 +145,7 @@ class SchemeEditor:
             if entry != "baseline" and result.digest != entry:
                 raise ValueError("Scheme release digest mismatch")
             return result
-        except (OSError, ValueError, EOFError, zlib.error, InvalidSignature):
+        except (OSError, ValueError, TypeError, EOFError, zlib.error, InvalidSignature):
             raise DomainError("SCHEME_ARTIFACT_INVALID", "The local Scheme editor failed verification.", 503) from None
 
     def status(self):
@@ -195,7 +195,7 @@ class SchemeEditor:
                     release_json, f"https://api.github.com/repos/{repository}/releases?per_page=100&page={page}",
                 )
                 if not isinstance(releases, list):
-                    raise ValueError("Invalid Forge release listing")
+                    raise TypeError("Invalid Forge release listing")
                 latest = max([latest, *(stable_version(entry) for entry in releases)], key=version)
                 if len(releases) < 100:
                     break
@@ -218,7 +218,7 @@ class SchemeEditor:
         except (httpx.RequestError, OSError) as error:
             logger.warning("Scheme release check could not reach Forge (%s)", type(error).__name__)
             raise DomainError("SCHEME_SOURCE_UNAVAILABLE", "Forge is temporarily unavailable. Try again later.", 503) from None
-        except (ValueError, InvalidSignature) as error:
+        except (ValueError, TypeError, InvalidSignature) as error:
             logger.warning("Scheme release verification failed (%s)", type(error).__name__)
             raise DomainError("SCHEME_SOURCE_UNVERIFIED", "The Forge Scheme release could not be verified.", 503) from None
 
@@ -250,7 +250,7 @@ class SchemeEditor:
                     raise DomainError("SCHEME_RELEASE_CHANGED", "The Scheme release changed. Check again.", 409)
                 body = release_bytes(f"{base}/{ARCHIVE}", hosts=ASSET_HOSTS, limit=size)
                 release = verified_release(self.key(), manifest, signature, body)
-            except (httpx.HTTPError, OSError, ValueError, EOFError, zlib.error, InvalidSignature):
+            except (httpx.HTTPError, OSError, ValueError, TypeError, EOFError, zlib.error, InvalidSignature):
                 raise DomainError("SCHEME_RELEASE_INVALID", "The Scheme release failed verification.", 502) from None
             directory = self.root / "versions" / release.digest
             for name, content in ((MANIFEST, manifest), (SIGNATURE, signature), (ARCHIVE, body)):

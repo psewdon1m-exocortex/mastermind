@@ -1,9 +1,11 @@
 from types import SimpleNamespace
 
-from test_api import api, authenticate
+from test_api import api as api_fixture
+from test_api import authenticate
 
 from mastermind import component_updates
 
+api = api_fixture
 
 def test_component_release_checks_and_install_use_owner_boundary(api, monkeypatch):
     client, service = api
@@ -112,8 +114,9 @@ def test_mastermind_manifest_uses_register_and_missing_register_stops_discovery(
     assert manifest_requests == []
     monkeypatch.setattr(service.kernel, "github_repository", lambda component: "register-example/alternate")
     assert service.component_updates.candidate().version == "0.1.2"
-    assert manifest_requests == ["https://github.com/register-example/alternate/releases/download/"
-                                 "mastermind-v0.1.2/mastermind-release.json"]
+    assert manifest_requests == [
+        "https://github.com/register-example/alternate/releases/download/mastermind-v0.1.2/mastermind-release.json"
+    ]
 
 
 def test_installed_artifacts_include_the_actual_bridge_files(tmp_path, monkeypatch):

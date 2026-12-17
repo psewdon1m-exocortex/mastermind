@@ -6,9 +6,12 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from test_api import api, authenticate
+from test_api import api as api_fixture
+from test_api import authenticate
 
 from mastermind import scheme_editor
+
+api = api_fixture
 from mastermind.errors import DomainError
 
 
